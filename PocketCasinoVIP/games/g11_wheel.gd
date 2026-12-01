@@ -43,7 +43,7 @@ class WheelView extends Control:
 					if absf(vel) > 3.0:
 						released.emit(vel)
 		elif ev is InputEventMouseMotion and dragging:
-			var a := (ev.position - _center()).angle()
+			var a: float = (ev.position - _center()).angle()
 			var da := wrapf(a - last_ang, -PI, PI)
 			var now := Time.get_ticks_msec() / 1000.0
 			var dt := maxf(0.005, now - last_t)
