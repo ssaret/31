@@ -143,6 +143,16 @@ jobs:
           export/android/debug_keystore_pass = "android"
           SETTINGS
 
+      - name: Install Gradle Android build template into project
+        shell: bash
+        run: |
+          set -euo pipefail
+          template="$HOME/.local/share/godot/export_templates/4.3.stable/android_source.zip"
+          test -s "$template"
+          mkdir -p PocketCasinoVIP/android/build
+          unzip -q "$template" -d PocketCasinoVIP/android/build
+          test -s PocketCasinoVIP/android/build/build.gradle
+
       - name: Import Godot project and resources
         working-directory: PocketCasinoVIP
         shell: bash
