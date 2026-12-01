@@ -1415,7 +1415,7 @@ func _play_andar_bahar() -> void:
 		for rank in range(2, 15):
 			deck.append(rank)
 	deck.shuffle()
-	var joker := deck.pop_back()
+	var joker: int = deck.pop_back()
 	var winning_side := ""
 	var matching_card := 0
 	for index in range(deck.size()):
@@ -1442,8 +1442,8 @@ func _play_dragon_tiger() -> void:
 		for rank in range(2, 15):
 			deck.append(rank)
 	deck.shuffle()
-	var dragon := deck.pop_back()
-	var tiger := deck.pop_back()
+	var dragon: int = deck.pop_back()
+	var tiger: int = deck.pop_back()
 	var choice := selector.selected
 	var multiplier := 0.0
 	if dragon == tiger and choice == 2:
