@@ -28,27 +28,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/pocketcasino"
-          cat \
-            .upload/chunk_01.b64 \
-            .upload/chunk_02.b64 \
-            .upload/chunk_03.b64 \
-            .upload/chunk_04.b64 \
-            .upload/chunk_05.b64 \
-            .upload/chunk_06.b64 \
-            .upload/chunk_07.b64 \
-            .upload/chunk_08.b64 \
-            .upload/chunk_09.b64 \
-            .upload/chunk_10a.b64 \
-            .upload/chunk_10b.b64 \
-            .upload/chunk_11.b64 \
-            .upload/chunk_12.b64 \
-            .upload/chunk_13.b64 \
-            .upload/chunk_14.b64 \
-            .upload/chunk_15.b64 \
-            > "$RUNNER_TEMP/pocketcasino/project.tar.xz.b64"
-          base64 --decode "$RUNNER_TEMP/pocketcasino/project.tar.xz.b64" > "$RUNNER_TEMP/pocketcasino/project.tar.xz"
-          tar -xJf "$RUNNER_TEMP/pocketcasino/project.tar.xz" -C "$GITHUB_WORKSPACE"
+          if [ ! -s PocketCasinoVIP/project.godot ]; then
+            mkdir -p "$RUNNER_TEMP/pocketcasino"
+            cat \
+              .upload/chunk_01.b64 \
+              .upload/chunk_02.b64 \
+              .upload/chunk_03.b64 \
+              .upload/chunk_04.b64 \
+              .upload/chunk_05.b64 \
+              .upload/chunk_06.b64 \
+              .upload/chunk_07.b64 \
+              .upload/chunk_08.b64 \
+              .upload/chunk_09.b64 \
+              .upload/chunk_10a.b64 \
+              .upload/chunk_10b.b64 \
+              .upload/chunk_11.b64 \
+              .upload/chunk_12.b64 \
+              .upload/chunk_13.b64 \
+              .upload/chunk_14.b64 \
+              .upload/chunk_15.b64 \
+              > "$RUNNER_TEMP/pocketcasino/project.tar.xz.b64"
+            base64 --decode "$RUNNER_TEMP/pocketcasino/project.tar.xz.b64" > "$RUNNER_TEMP/pocketcasino/project.tar.xz"
+            tar -xJf "$RUNNER_TEMP/pocketcasino/project.tar.xz" -C "$GITHUB_WORKSPACE"
+          fi
           test -s PocketCasinoVIP/project.godot
           test -s PocketCasinoVIP/export_presets.cfg
           test -s PocketCasinoVIP/scenes/main_menu.tscn
@@ -61,7 +63,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf .upload
-          git add -A PocketCasinoVIP .upload
+          git add -A
           if ! git diff --cached --quiet; then
             git commit -m "Materialize PocketCasinoVIP 2.0 project sources"
             git push origin HEAD:main
