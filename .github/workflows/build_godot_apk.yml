@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   GODOT_VERSION: "4.3"
@@ -145,3 +145,18 @@ jobs:
           path: build/${{ env.APK_NAME }}
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish APK to apk branch
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$(mktemp -d)"
+          cp "build/${APK_NAME}" "$D/"
+          cd "$D"
+          git init -q -b apk
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add .
+          git commit -q -m "APK from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk
