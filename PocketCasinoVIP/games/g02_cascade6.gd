@@ -152,7 +152,7 @@ func _resolve_from_current_grid(free_mode: bool) -> float:
 			gain += _cluster_payout(component.size())
 			for point in component:
 				removed[point] = true
-				var particle_position := reels[point.x].global_position + Vector2(reels[point.x].size.x * 0.5, (float(point.y) + 0.5) * reels[point.x].size.y / float(rows))
+				var particle_position: Vector2 = reels[point.x].global_position + Vector2(reels[point.x].size.x * 0.5, (float(point.y) + 0.5) * reels[point.x].size.y / float(rows))
 				Fx.burst(particle_position, Color(0.35, 0.9, 1.0), 7, 115.0, 0.3)
 				reels[point.x].flash([point.y])
 		var mult := 1.0 + float(index) * 0.5 + (0.5 if free_mode else 0.0)
