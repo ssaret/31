@@ -233,7 +233,7 @@ func _draw_smoke(w: float, h: float, unit: float, color: Color) -> void:
 func _draw_banknotes(w: float, h: float, unit: float, accent: Color) -> void:
 	for i in NOTE_PATHS.size():
 		var base: Vector2 = NOTE_PATHS[i]
-		var drift: float = _clock * float(NOTE_SPEEDS[i])
+		var drift := _clock * NOTE_SPEEDS[i]
 		var x := fposmod(base.x + sin(_clock * 0.36 + float(i)) * 0.025, 0.92) + 0.04
 		var y := fposmod(base.y + drift, 0.78) + 0.08
 		var center := Vector2(x * w, y * h)

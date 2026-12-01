@@ -64,7 +64,7 @@ func _draw() -> void:
 	var shadow := StyleBoxFlat.new()
 	shadow.bg_color = Color(0.0, 0.0, 0.0, 0.42)
 	shadow.set_corner_radius_all(radius)
-	draw_style_box(shadow, Rect2(rc.position + Vector2(2.0, 3.0), rc.size))
+	draw_style_box(shadow, rc.translated(Vector2(2.0, 3.0)))
 	if face_up:
 		var bgc := Color(0.99, 0.97, 0.9) if not gold else Color(1.0, 0.93, 0.62)
 		var bd := Color(0.2, 0.2, 0.2) if not gold else Color(0.85, 0.6, 0.1)
