@@ -12,3 +12,5 @@ Open **Actions → Build Godot APK (Wear OS)** after pushing to `main`.
 
 
 Build fixes: typed Variant-return values explicitly and enabled Gradle export so minSdk 26 / targetSdk 34 are valid in Godot 4.3.
+
+Final export adjustment: use the standard Android debug export template; min/target SDK overrides removed because Godot 4.3 supports them only in Gradle mode.
