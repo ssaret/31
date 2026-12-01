@@ -22,6 +22,7 @@ Sfx="*res://scripts/AudioSynthesizer.gd"
 
 window/size/viewport_width=400
 window/size/viewport_height=400
+; Scale UI with the available viewport while allowing the canvas to expand on other aspect ratios.
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=1

@@ -36,6 +36,8 @@ var _choice_box: PanelContainer
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Родительский Control не должен перехватывать касания у дочерних кнопок.
+	mouse_filter = Control.MOUSE_FILTER_PASS
 	var story_key := GameState.pending_story
 	var data: Dictionary = StoryData.STORIES.get(story_key, {})
 	if data.is_empty():
@@ -48,7 +50,8 @@ func _ready() -> void:
 	add_child(UI.make_bg(location_style, 3))
 	add_child(UI.make_atmosphere(location_style, 3))
 
-	# Сенсорный слой находится позади интерфейса, чтобы кнопки выбора оставались нажимаемыми.
+	# Подложка принимает тап по пустым областям. Контейнеры ниже игнорируют
+	# указатель, чтобы событие проходило до неё, а реальные кнопки оставались рабочими.
 	var catcher := Control.new()
 	catcher.set_anchors_preset(Control.PRESET_FULL_RECT)
 	catcher.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -60,11 +63,12 @@ func _ready() -> void:
 	add_child(safe)
 	layout = VBoxContainer.new()
 	layout.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layout.mouse_filter = Control.MOUSE_FILTER_PASS
+	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.add_theme_constant_override("separation", 2)
 	safe.add_child(layout)
 
 	var header := HBoxContainer.new()
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_theme_constant_override("separation", 4)
 	layout.add_child(header)
 	chapter_lbl = UI.label(str(data.get("chapter", "ИСТОРИЯ")), 9, GameState.pal()["accent"], HORIZONTAL_ALIGNMENT_LEFT)
@@ -89,6 +93,7 @@ func _ready() -> void:
 	text_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.add_child(text_panel)
 	var text_margin := MarginContainer.new()
+	text_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	text_margin.add_theme_constant_override("margin_left", 7)
 	text_margin.add_theme_constant_override("margin_right", 7)
 	text_margin.add_theme_constant_override("margin_top", 5)
@@ -203,6 +208,7 @@ func _present_choices() -> void:
 	_choice_box = UI.panel()
 	_choice_box.mouse_filter = Control.MOUSE_FILTER_STOP
 	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_theme_constant_override("separation", 3)
 	_choice_box.add_child(box)
 	var prompt := UI.label(str(choice_data.get("prompt", "ВЫБЕРИ СВОЙ ПУТЬ")), 10, GameState.pal()["accent"])
