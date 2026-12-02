@@ -106,7 +106,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          godot --headless --path . --import
+          godot --headless --path . --import 2>&1 | tee import.log
+          if grep -E "SCRIPT ERROR|Parse Error" import.log; then echo "Script compile errors"; exit 1; fi
 
       - name: Validate scripts, scenes, shaders and catalog
         shell: bash
@@ -121,7 +122,6 @@ jobs:
           godot --headless --path . --quit-after 8
 
       - name: Game smoke test (open every game, press every button)
-        continue-on-error: true
         shell: bash
         run: |
           set +e
@@ -131,6 +131,9 @@ jobs:
           awk '/SMOKE_BEGIN/{g=$2} /SCRIPT ERROR|ERROR:|Parse Error|Invalid|Nonexistent|null instance/{print g": "$0}' smoke.log | sort | uniq -c | sort -rn | head -150
           echo "=====SMOKE_TAIL====="
           tail -5 smoke.log
+          grep -E "SMOKE_LEVEL|SMOKE_RESCUE|SMOKE_STUCK|SMOKE_FAIL" smoke.log || true
+          if grep -qE "SCRIPT ERROR|ERROR:|SMOKE_STUCK|SMOKE_FAIL" smoke.log; then echo "Smoke test found errors"; exit 1; fi
+          grep -q SMOKE_DONE smoke.log
 
       - name: Export Wear OS APK
         shell: bash
