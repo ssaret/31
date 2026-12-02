@@ -14,10 +14,10 @@ const MONEY_SUFFIXES := [
 
 
 const LEVELS := [
-	{"name": "Подпольный клуб на окраине", "short": "Окраина", "threshold": 0, "min_bet": 10, "max_bet": 100, "char": "jack", "style": 0},
-	{"name": "Неоновый бар в центре", "short": "Неон-бар", "threshold": 10000, "min_bet": 100, "max_bet": 1000, "char": "violet", "style": 1},
-	{"name": "Гранд-Отель Рояль", "short": "Рояль", "threshold": 100000, "min_bet": 1000, "max_bet": 25000, "char": "baron", "style": 2},
-	{"name": "Империя Лас-Вегаса", "short": "Вегас", "threshold": 1000000, "min_bet": 5000, "max_bet": 500000, "char": "jack", "style": 3},
+	{"name": "Подпольный клуб на окраине", "short": "Окраина", "threshold": 0, "min_bet": 10, "max_bet": 100, "style": 0},
+	{"name": "Неоновый бар в центре", "short": "Неон-бар", "threshold": 10000, "min_bet": 100, "max_bet": 1000, "style": 1},
+	{"name": "Гранд-Отель Рояль", "short": "Рояль", "threshold": 100000, "min_bet": 1000, "max_bet": 25000, "style": 2},
+	{"name": "Империя Лас-Вегаса", "short": "Вегас", "threshold": 1000000, "min_bet": 5000, "max_bet": 500000, "style": 3},
 ]
 
 const PALETTES := [
@@ -83,6 +83,9 @@ const GAMES := [
 	{"id": "g52", "name": "JACKPOT CASCADE", "cat": "A", "level": 4, "scene": "res://games/g52_jackpot_cascade.tscn"},
 ]
 
+const START_CHIPS := 1000.0
+const RESCUE_CHIPS := 500.0
+const FINAL_LEVEL_BONUS := 150000.0
 const INCOME_PER_MIN := 3000
 const INCOME_CAP_SEC := 8 * 3600
 
@@ -91,11 +94,10 @@ var level := 1
 var muted := false
 var round_screen := true
 var flags := {}
-var pending_story := ""
+var levelup_pending := false  # только для показа баннера, не сохраняется
 var vip_jackpot: float = 25000.0
 var income_pool: float = 0.0
 var income_acc := 0.0
-var duel_level := 2
 var last_ts := 0
 var _save_timer := 0.0
 
@@ -105,7 +107,7 @@ func _ready() -> void:
 	var ar := float(win.x) / maxf(1.0, float(win.y))
 	round_screen = ar > 0.85 and ar < 1.18
 	if not load_game():
-		pending_story = "intro1"
+		balance = START_CHIPS
 		save_game()
 
 
@@ -182,14 +184,17 @@ func add_balance(delta: float) -> void:
 func _check_level() -> void:
 	while level < LEVELS.size() and balance >= int(LEVELS[level]["threshold"]):
 		level += 1
-		pending_story = "level%d" % level
+		levelup_pending = true
+		if level == LEVELS.size():
+			flags["campaign_complete"] = true
+			balance += FINAL_LEVEL_BONUS
 		level_up.emit(level)
 		save_game()
 
 
 func try_rescue() -> bool:
-	if balance <= 0 and pending_story == "":
-		pending_story = "bankrupt"
+	if balance <= 0:
+		add_balance(RESCUE_CHIPS)
 		save_game()
 		return true
 	return false
@@ -285,7 +290,7 @@ func parse_amount(raw_text: String) -> float:
 func save_game() -> void:
 	var d := {
 		"balance": balance, "level": level, "muted": muted, "flags": flags,
-		"pending_story": pending_story, "vip_jackpot": vip_jackpot,
+		"vip_jackpot": vip_jackpot,
 		"income_pool": income_pool, "round_screen": round_screen,
 		"ts": int(Time.get_unix_time_from_system()),
 	}
@@ -311,7 +316,6 @@ func load_game() -> bool:
 	level = clampi(int(d.get("level", 1)), 1, LEVELS.size())
 	muted = bool(d.get("muted", false))
 	flags = d.get("flags", {})
-	pending_story = str(d.get("pending_story", ""))
 	vip_jackpot = maxf(0.0, float(d.get("vip_jackpot", 25000.0)))
 	income_pool = maxf(0.0, float(d.get("income_pool", 0.0)))
 	round_screen = bool(d.get("round_screen", round_screen))

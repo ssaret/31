@@ -24,6 +24,12 @@ func apply() -> void:
 	var side := (vp.x * side_round) if round_mode else 4.0
 	var top := (vp.y * top_round) if round_mode else 4.0
 	var bot := (vp.y * bottom_round) if round_mode else 4.0
+	# Вырезы камеры, скругления и системные панели: берём безопасную область ОС
+	# и переводим её из физических пикселей в логические координаты viewport.
+	var os_inset := _os_safe_insets(vp)
+	side = maxf(side, maxf(os_inset.x, os_inset.z))
+	top = maxf(top, os_inset.y)
+	bot = maxf(bot, os_inset.w)
 	offset_left = side
 	offset_right = -side
 	offset_top = top
@@ -35,3 +41,20 @@ func apply() -> void:
 			n.add_theme_constant_override("margin_right", inset)
 	var fs := clampi(int(m / 28.0), 11, 22)
 	set_meta("font_size", fs)
+
+
+func _os_safe_insets(vp: Vector2) -> Vector4:
+	## Возвращает отступы (left, top, right, bottom) в логических пикселях.
+	var win := Vector2(DisplayServer.window_get_size())
+	if win.x < 1.0 or win.y < 1.0 or vp.x < 1.0 or vp.y < 1.0:
+		return Vector4.ZERO
+	var area := Rect2(DisplayServer.get_display_safe_area())
+	if area.size.x < 1.0 or area.size.y < 1.0:
+		return Vector4.ZERO
+	var sx := win.x / vp.x
+	var sy := win.y / vp.y
+	var l := clampf(area.position.x / sx, 0.0, vp.x * 0.25)
+	var t := clampf(area.position.y / sy, 0.0, vp.y * 0.25)
+	var r := clampf((win.x - area.end.x) / sx, 0.0, vp.x * 0.25)
+	var b := clampf((win.y - area.end.y) / sy, 0.0, vp.y * 0.25)
+	return Vector4(l, t, r, b)

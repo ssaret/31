@@ -120,6 +120,18 @@ jobs:
           set -euo pipefail
           godot --headless --path . --quit-after 8
 
+      - name: Game smoke test (open every game, press every button)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          godot --headless --path . --script res://scripts/smoke_games.gd > smoke.log 2>&1
+          echo "exit=$?"
+          echo "=====SMOKE_REPORT====="
+          awk '/SMOKE_BEGIN/{g=$2} /SCRIPT ERROR|ERROR:|Parse Error|Invalid|Nonexistent|null instance/{print g": "$0}' smoke.log | sort | uniq -c | sort -rn | head -150
+          echo "=====SMOKE_TAIL====="
+          tail -5 smoke.log
+
       - name: Export Wear OS APK
         shell: bash
         run: |

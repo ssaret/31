@@ -311,13 +311,14 @@ func end_round() -> void:
 
 func _check_progress() -> void:
 	if GameState.balance <= 0 and GameState.try_rescue():
-		toast("Фишки закончились! Идёт Старый Джек...", Color(1, 0.7, 0.4))
-		get_tree().create_timer(1.6).timeout.connect(go_story, CONNECT_ONE_SHOT)
-	elif GameState.pending_story != "":
+		toast("Фишки закончились! Бонус: +%s" % GameState.fmt(GameState.RESCUE_CHIPS), Color(1, 0.7, 0.4))
+		set_bet(bet)
+		_refresh_bet_ui()
+	elif GameState.levelup_pending:
+		GameState.levelup_pending = false
 		Sfx.sfx("levelup")
 		banner("НОВЫЙ УРОВЕНЬ!", Color(0.5, 1, 0.8))
 		Fx.rainbow_burst(field_center(), 24)
-		get_tree().create_timer(2.4).timeout.connect(go_story, CONNECT_ONE_SHOT)
 
 
 func wait(sec: float) -> void:
@@ -327,11 +328,6 @@ func wait(sec: float) -> void:
 func go_menu() -> void:
 	GameState.save_game()
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
-
-
-func go_story() -> void:
-	GameState.save_game()
-	get_tree().change_scene_to_file("res://scenes/story.tscn")
 
 
 func _notification(what: int) -> void:

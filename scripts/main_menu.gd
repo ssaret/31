@@ -3,7 +3,6 @@ extends Control
 
 const UI := preload("res://scripts/ui_kit.gd")
 const SafeScript := preload("res://scripts/SafeAreaAdapter.gd")
-const PortraitScript := preload("res://scripts/portrait.gd")
 
 const CAT_COLORS := {
 	"A": Color(0.65, 0.18, 0.18),
@@ -26,9 +25,7 @@ var _inc_t := 0.0
 
 
 func _ready() -> void:
-	if GameState.pending_story != "":
-		get_tree().change_scene_to_file.call_deferred("res://scenes/story.tscn")
-		return
+	GameState.levelup_pending = false
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var location_style := int(GameState.lvl()["style"])
 	add_child(UI.make_bg(location_style, 4))
@@ -47,11 +44,6 @@ func _ready() -> void:
 	var hh := HBoxContainer.new()
 	hh.add_theme_constant_override("separation", 6)
 	hm.add_child(hh)
-	var por: Control = PortraitScript.new()
-	por.who = GameState.lvl()["char"]
-	por.custom_minimum_size = Vector2(46, 46)
-	por.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hh.add_child(por)
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tv.add_theme_constant_override("separation", 0)
@@ -95,12 +87,6 @@ func _ready() -> void:
 	shape_btn.custom_minimum_size = Vector2(0, 26)
 	shape_btn.pressed.connect(_toggle_shape)
 	tb.add_child(shape_btn)
-	if GameState.level in [2, 3] and not GameState.flags.has("duel%d" % GameState.level):
-		var db := UI.button("ВЫЗОВ!", Color(0.7, 0.45, 0.05), 10)
-		db.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		db.custom_minimum_size = Vector2(0, 26)
-		db.pressed.connect(_start_duel)
-		tb.add_child(db)
 	if GameState.level >= 4:
 		income_btn = UI.button("", Color(0.1, 0.45, 0.2), 10)
 		income_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -118,15 +104,21 @@ func _ready() -> void:
 	sm.add_theme_constant_override("margin_right", 4)
 	sc.add_child(sm)
 	var gc := GridContainer.new()
-	gc.columns = 2
+	gc.columns = _grid_columns()
 	gc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gc.add_theme_constant_override("h_separation", 5)
 	gc.add_theme_constant_override("v_separation", 5)
 	sm.add_child(gc)
 	for g in GameState.GAMES:
 		gc.add_child(_tile(g))
+	get_viewport().size_changed.connect(func(): gc.columns = _grid_columns())
 	GameState.balance_changed.connect(func(_b): _refresh())
 	_refresh()
+
+
+func _grid_columns() -> int:
+	## Колонки подстраиваются под ширину viewport: часы — 2, телефон — 2, планшет/ландшафт — 3–4.
+	return clampi(int(get_viewport_rect().size.x / 190.0), 2, 4)
 
 
 func _tile(g: Dictionary) -> Button:
@@ -179,11 +171,6 @@ func _collect() -> void:
 		Fx.burst(income_btn.global_position + income_btn.size * 0.5, Color(1, 0.85, 0.3), 30, 200.0)
 		Fx.vibrate(60)
 	_refresh()
-
-
-func _start_duel() -> void:
-	GameState.duel_level = GameState.level
-	get_tree().change_scene_to_file("res://scenes/story_duel.tscn")
 
 
 func _process(d: float) -> void:
