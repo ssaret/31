@@ -12,6 +12,10 @@ boot_splash/bg_color=Color(0.02, 0.02, 0.04, 1)
 config/icon="res://icon.png"
 config/quit_on_go_back=false
 
+[audio]
+
+general/default_playback_type.web=0
+
 [autoload]
 
 GameState="*res://scripts/GameState.gd"
