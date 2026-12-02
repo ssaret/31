@@ -175,3 +175,30 @@ jobs:
           git add .
           git commit -q -m "APK from ${GITHUB_SHA}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk
+
+      - name: Export Web test build (everything unlocked)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_CHANNEL}/web_nothreads_release.zip"
+          mkdir -p build/web
+          godot --headless --path . --export-release "Web Test" build/web/game.html
+          test -s build/web/game.html
+          cp web/index.html build/web/index.html
+          touch build/web/.nojekyll
+          du -sh build/web
+
+      - name: Publish web build to web branch
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$(mktemp -d)"
+          cp -a build/web/. "$D/"
+          cd "$D"
+          git init -q -b web
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -q -m "Web test build from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" web

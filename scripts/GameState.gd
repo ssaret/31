@@ -109,6 +109,11 @@ func _ready() -> void:
 	if not load_game():
 		balance = START_CHIPS
 		save_game()
+	if OS.has_feature("unlock_all"):
+		# Тестовая веб-сборка: все уровни и игры открыты, баланс большой.
+		level = LEVELS.size()
+		balance = maxf(balance, 1.0e9)
+		levelup_pending = false
 
 
 func lvl() -> Dictionary:
