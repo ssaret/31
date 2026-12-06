@@ -1,0 +1,54 @@
+<resources>
+    <string name="app_name">Gemini Часы</string>
+    <string name="chat_hint">Нажмите «Написать» и задайте вопрос</string>
+    <string name="btn_write">Написать</string>
+    <string name="btn_draw">Рисунок</string>
+    <string name="btn_settings">Настройки</string>
+    <string name="btn_exit">Выйти</string>
+    <string name="btn_stop">Стоп</string>
+    <string name="btn_retry">Повторить</string>
+    <string name="btn_back">Назад</string>
+    <string name="btn_remove">Убрать</string>
+    <string name="btn_send_drawing">Отправить рисунок</string>
+    <string name="reattach_off">Прикрепить рисунок снова</string>
+    <string name="reattach_on">Рисунок будет приложен ✓</string>
+    <string name="input_label_question">Ваш вопрос</string>
+    <string name="input_label_key">Ключ API</string>
+    <string name="input_label_model">Название модели</string>
+
+    <string name="key_hint">Получите ключ на aistudio.google.com и введите его здесь.</string>
+    <string name="key_enter">Ввести ключ</string>
+    <string name="key_checking">Проверяю ключ…</string>
+
+    <string name="set_model">Модель</string>
+    <string name="set_brief">Коротко</string>
+    <string name="set_physics">Физика и математика</string>
+    <string name="set_block_swipe">Блокировать выход свайпом</string>
+    <string name="set_key">Сменить ключ API</string>
+    <string name="set_clear">Очистить историю</string>
+    <string name="set_clear_confirm">Нажмите ещё раз для подтверждения</string>
+    <string name="on">Вкл</string>
+    <string name="off">Выкл</string>
+
+    <string name="draw_menu">Меню</string>
+    <string name="draw_continue">Продолжить рисовать</string>
+    <string name="draw_undo">Отменить последний штрих</string>
+    <string name="draw_clear">Очистить</string>
+    <string name="draw_eraser">Ластик</string>
+    <string name="draw_width">Толщина</string>
+    <string name="draw_width_thin">Тонкая</string>
+    <string name="draw_width_medium">Средняя</string>
+    <string name="draw_width_thick">Толстая</string>
+    <string name="draw_done">Готово</string>
+    <string name="draw_cancel">Отмена</string>
+
+    <string name="err_network">Нет сети. Проверьте Wi-Fi или связь с телефоном.</string>
+    <string name="err_auth">Ключ API не подошёл (401/403). Смените его в настройках.</string>
+    <string name="err_rate">Лимит запросов исчерпан (429). Подождите минуту.</string>
+    <string name="err_empty">Пустой ответ. Попробуйте ещё раз.</string>
+    <string name="err_safety">Ответ заблокирован фильтром безопасности.</string>
+    <string name="err_too_large">Запрос слишком большой. Нарисуйте проще.</string>
+    <string name="err_image">Эта модель не принимает рисунки. Выберите другую в настройках.</string>
+    <string name="err_model">Модель не найдена. Проверьте название в настройках.</string>
+    <string name="err_other">Ошибка сервера: %1$s</string>
+</resources>
