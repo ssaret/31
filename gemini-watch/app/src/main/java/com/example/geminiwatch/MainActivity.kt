@@ -1,5 +1,7 @@
 package com.example.geminiwatch
 
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -33,7 +36,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyKeyFromIntent(intent)
         setContent { MaterialTheme { WearApp(vm) { finish() } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        applyKeyFromIntent(intent)
+    }
+
+    // Только для debug-сборки: adb shell am start -n ... --es api_key "КЛЮЧ"
+    private fun applyKeyFromIntent(i: Intent?) {
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable) return
+        i?.getStringExtra("api_key")?.takeIf { it.isNotBlank() }?.let { vm.submitKey(it) }
     }
 }
 
@@ -57,6 +73,13 @@ private fun AppNav(vm: ChatViewModel, status: KeyStatus, onExit: () -> Unit) {
 
     // На холсте свайп выключен всегда, на остальных экранах: по настройке.
     val swipeOk = route != ROUTE_DRAW && !settings.blockSwipe
+
+    // Если ключ появился другим путём (например, через adb), уходим с экрана ключа в чат.
+    LaunchedEffect(status, route) {
+        if (status == KeyStatus.PRESENT && route == ROUTE_KEY && nav.previousBackStackEntry == null) {
+            nav.navigate(ROUTE_CHAT) { popUpTo(ROUTE_KEY) { inclusive = true } }
+        }
+    }
 
     SwipeDismissableNavHost(
         navController = nav,
