@@ -39,4 +39,11 @@ jobs:
         with:
           name: gemini-watch-debug-apk
           path: gemini-watch/app/build/outputs/apk/debug/*.apk
-          retention-days: 3
+      - name: Publish release with APK
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp gemini-watch/app/build/outputs/apk/debug/app-debug.apk gemini-watch.apk
+          gh release delete watch-latest --yes --cleanup-tag || true
+          gh release create watch-latest gemini-watch.apk --title "Gemini Watch APK" --notes "Debug APK for Galaxy Watch 4" --target "$GITHUB_SHA"
