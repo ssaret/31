@@ -50,6 +50,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val _keyUi = MutableStateFlow<KeyUi>(KeyUi.Idle)
     val keyUi: StateFlow<KeyUi> = _keyUi.asStateFlow()
 
+    init {
+        // Ключ, вшитый при сборке из секрета GEMINI_KEY: сохраняем, только если своего ключа ещё нет.
+        val baked = BuildConfig.DEFAULT_API_KEY
+        if (baked.isNotBlank()) viewModelScope.launch {
+            if (store.apiKey.first() == null) store.saveKey(baked)
+        }
+    }
+
     // ---------- ключ ----------
     fun resetKeyUi() { _keyUi.value = KeyUi.Idle }
 
