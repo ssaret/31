@@ -15,7 +15,7 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
-        buildConfigField("String", "DEFAULT_API_KEY", "\"${System.getenv("GEMINI_KEY") ?: "AQ.Ab8RN6J2mNXCjGtE4HA7DQAX3Qp1lP4dGpLayU3gFBGAwcJfKw"}\"")
+        buildConfigField("String", "DEFAULT_API_KEY", "\"${System.getenv("GEMINI_KEY")?.takeIf { it.isNotBlank() } ?: "AQ.Ab8RN6J2mNXCjGtE4HA7DQAX3Qp1lP4dGpLayU3gFBGAwcJfKw"}\"")
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
