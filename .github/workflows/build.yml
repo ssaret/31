@@ -1,6 +1,9 @@
 name: build
 on: [pull_request, push]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -23,3 +26,14 @@ jobs:
         with:
           name: Artifacts
           path: build/libs/
+      - name: publish jars to branch
+        run: |
+          mkdir /tmp/jars && cp build/libs/*.jar /tmp/jars/
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git checkout --orphan jar-output
+          git rm -rf . -q
+          cp /tmp/jars/*.jar .
+          git add *.jar
+          git commit -m "Built jars"
+          git push -f origin jar-output
