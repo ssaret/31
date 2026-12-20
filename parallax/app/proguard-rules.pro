@@ -1,0 +1,3 @@
+-keep class com.parallax.layer.LayerBridge { *; }
+-keep class com.parallax.layer.LayerPresenter { *; }
+-keep class com.parallax.layer.ProjectedBounds { *; }
