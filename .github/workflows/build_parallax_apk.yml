@@ -3,6 +3,8 @@ on:
   push:
     branches: [parallax-apk]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,3 +24,10 @@ jobs:
         with:
           name: parallax-apk
           path: parallax/app/build/outputs/apk/debug/*.apk
+      - name: Publish APK to apk-output branch
+        run: |
+          mkdir /tmp/out && cp parallax/app/build/outputs/apk/debug/*.apk /tmp/out/parallax-debug.apk
+          cd /tmp/out && git init -q -b apk-output
+          git config user.name github-actions && git config user.email actions@github.com
+          git add . && git commit -q -m "Parallax APK build"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk-output
