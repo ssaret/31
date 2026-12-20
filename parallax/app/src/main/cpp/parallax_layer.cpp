@@ -19,7 +19,7 @@ struct Il2CppImage;
 struct Il2CppClass;
 struct FieldInfo;
 struct MethodInfo;
-struct Il2CppObject;
+struct Il2CppObject { void* klass; void* monitor; };
 struct Il2CppArray;
 struct Il2CppThread;
 
