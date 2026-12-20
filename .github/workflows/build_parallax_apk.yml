@@ -20,6 +20,9 @@ jobs:
       - name: Build debug APK
         working-directory: parallax
         run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build release native lib
+        working-directory: parallax
+        run: gradle assembleRelease --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: parallax-apk
@@ -27,6 +30,9 @@ jobs:
       - name: Publish APK to apk-output branch
         run: |
           mkdir /tmp/out && cp parallax/app/build/outputs/apk/debug/*.apk /tmp/out/parallax-debug.apk
+          SO=$(find parallax/app/build -path '*stripped_native_libs*' -path '*arm64-v8a*' -name libparallax.so | head -1)
+          echo "SO=$SO"
+          mkdir -p /tmp/out/inject/lib/arm64-v8a && cp "$SO" /tmp/out/inject/lib/arm64-v8a/libparallax.so
           cd /tmp/out && git init -q -b apk-output
           git config user.name github-actions && git config user.email actions@github.com
           git add . && git commit -q -m "Parallax APK build"
