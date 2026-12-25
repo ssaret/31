@@ -29,6 +29,10 @@ public class SilentAuraClient implements ClientModInitializer {
     private static int groundedReadyTicks = 0;
     private static int humanDelayTicks = -1;
     private static int sprintSuppressTicks = 0;
+    private static int gateTicks = 0;
+    private static int gateNoHit = 0;
+    private static int gateWait = 0;
+    private static int gateAttacks = 0;
 
     @Override
     public void onInitializeClient() {
@@ -109,9 +113,24 @@ public class SilentAuraClient implements ClientModInitializer {
         }
 
         Player target = RotationManager.getTarget();
-        if (target != null && RotationManager.canHitTarget(client) && canAttack(client)) {
+        if (target == null) {
+            return;
+        }
+        if (!RotationManager.canHitTarget(client)) {
+            gateNoHit++;
+        } else if (!canAttack(client)) {
+            gateWait++;
+        } else {
             performAttack(client, target);
             resetTickCounters();
+            gateAttacks++;
+        }
+        if (++gateTicks >= 40) {
+            SALog.event("GATES", "last40ticks noHit=%d waitCooldownCritDelay=%d attacks=%d", gateNoHit, gateWait, gateAttacks);
+            gateTicks = 0;
+            gateNoHit = 0;
+            gateWait = 0;
+            gateAttacks = 0;
         }
     }
 

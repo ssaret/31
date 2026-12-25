@@ -9,7 +9,9 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -18,24 +20,32 @@ public class RotationManager {
     public static boolean moveFix = true;
     public static boolean strictMovementQuantization = true;
 
-    // Базовая дистанция удара (адаптируется через PingTracker в пределах 2.82 - 2.94 блока)
+    // Базовая дистанция удара (адаптируется через PingTracker в пределах 2.80 - 2.95 блока)
     public static float baseAttackReach = 2.94f;
-    // Дистанция предварительного захвата и плавного ведения прицела
-    public static float trackRange = 3.25f;
-    // Полный обзор 360 градусов
+    // Захват цели начинается ближе, а сопровождение держится дальше: гистерезис против мигания цели на границе
+    public static float acquireRange = 3.05f;
+    public static float trackRange = 3.40f;
     public static float acquireFov = 360.0f;
     public static float lockFov = 360.0f;
 
-    // Калибровка под чувствительность 65% (0.65 -> 1 отсчёт мыши = 0.2464548°) и 800-1000 DPI
+    // Эталонная чувствительность из README; реальный шаг мыши всегда берётся из настроек игры
     public static final double CALIBRATED_SENSITIVITY = 0.65;
 
-    // Спокойное ведение на цели (3..65 отсчётов мыши за тик при 65% sens)
-    public static float calmTrackFactor = 0.26f;
-    public static int calmMaxMouseCounts = 65; // ~16.0° за тик при 65% sens
+    // Лимиты скорости поворота в градусах за тик. НЕ откалиброваны под античит, это стартовые значения.
+    // Лимит в градусах не зависит от чувствительности: в отсчётах мыши он пересчитывается через реальный GCD.
+    public static float calmMaxDegPerTick = 9.0f;
+    public static float flickMaxDegPerTick = 24.0f;
+    public static float flickSettleDegPerTick = 14.0f;
+    public static float returnMaxDegPerTick = 12.0f;
 
-    // Баллистический флик (резкий кистевой разворот при 800-1000 DPI и 65% sens)
+    public static float calmTrackFactor = 0.30f;
     public static float flickFactor = 0.68f;
-    public static int flickMaxMouseCounts = 248; // ~61.1° за тик при 65% sens
+
+    // Внутренний отступ от хитбокса при выборе точки прицеливания
+    private static final double AIM_INSET = 0.10;
+    private static final double AIM_HOLD_INSET = 0.07;
+
+    private static boolean onTargetHold = false;
 
     private static Player currentTarget = null;
     private static float serverYRot;
@@ -60,12 +70,6 @@ public class RotationManager {
     private static float flickOvershootYaw = 0.0f;
     private static int critSnapCooldown = 0;
 
-    // Органический дрейф точки прицеливания по корпусу (против Vulcan Aim эвристик)
-    private static double noisePhase = 0.0;
-    private static double offsetX = 0.0;
-    private static double offsetY = 0.0;
-    private static double offsetZ = 0.0;
-
     public static void updateTarget(Minecraft client) {
         if (client.player == null || client.level == null) {
             hardReset(client);
@@ -89,109 +93,103 @@ public class RotationManager {
                 currentTarget = null;
             }
             flickBurstTicks = 0;
+            onTargetHold = false;
             smoothReturnToCamera(client);
             return;
         }
 
         Vec3 eyePos = client.player.getEyePosition();
+        float curYaw = hasRotation ? serverYRot : client.player.getYRot();
+        float curPitch = hasRotation ? serverXRot : client.player.getXRot();
 
-        // Проверяем валидность текущей цели
-        if (currentTarget != null && !isValidTarget(client, currentTarget, eyePos, lockFov)) {
+        if (currentTarget != null && !isValidTarget(client, currentTarget, eyePos, curYaw, curPitch, trackRange)) {
             currentTarget = null;
             flickBurstTicks = 0;
+            onTargetHold = false;
             switchCooldownTicks = ThreadLocalRandom.current().nextInt(2, 4);
         }
 
-        // Поиск новой цели в радиусе 360°
         if (currentTarget == null && switchCooldownTicks == 0) {
-            float effectiveAcquireFov = Mth.clamp(acquireFov, 10.0f, 360.0f);
             currentTarget = client.level.players().stream()
-                    .filter(p -> isValidTarget(client, p, eyePos, effectiveAcquireFov))
+                    .filter(p -> isValidTarget(client, p, eyePos, curYaw, curPitch, acquireRange))
                     .min(Comparator.comparingDouble(p -> {
-                        Vec3 visible = getVisibleAimPoint(client, eyePos, p, false);
+                        Vec3 visible = pickAimPoint(client, eyePos, p, curYaw, curPitch);
                         if (visible == null) {
                             return Double.MAX_VALUE;
                         }
-                        double dist = eyePos.distanceTo(visible);
-                        double angle = getAngleDifference(client.player, visible);
-                        return dist * 12.0 + angle * 0.25;
+                        return eyePos.distanceTo(visible) * 12.0 + getAngleFrom(curYaw, curPitch, eyePos, visible) * 0.25;
                     }))
                     .orElse(null);
 
             if (currentTarget != null) {
-                resetAimNoise();
-                Vec3 firstAim = getVisibleAimPoint(client, eyePos, currentTarget, false);
-                float startY = hasRotation ? serverYRot : client.player.getYRot();
-                float startX = hasRotation ? serverXRot : client.player.getXRot();
-                float entryAngle = firstAim != null ? getAngleFrom(startY, startX, eyePos, firstAim) : 0.0f;
-
-                if (entryAngle > 18.0f) {
-                    startFlickBurst(entryAngle > 75.0f ? 3 : 2, entryAngle);
+                Vec3 firstAim = pickAimPoint(client, eyePos, currentTarget, curYaw, curPitch);
+                float entryAngle = firstAim != null ? getAngleFrom(curYaw, curPitch, eyePos, firstAim) : 0.0f;
+                if (entryAngle > 34.0f) {
+                    startFlickBurst(entryAngle > 85.0f ? 3 : 2, entryAngle);
                 }
             }
         }
 
-        if (currentTarget != null) {
-            updateAimNoise();
-            Vec3 aimPoint = getVisibleAimPoint(client, eyePos, currentTarget, true);
-            if (aimPoint == null) {
-                currentTarget = null;
-                flickBurstTicks = 0;
-                switchCooldownTicks = 2;
-                smoothReturnToCamera(client);
-                return;
-            }
-
-            if (!hasRotation) {
-                serverYRot = client.player.getYRot();
-                serverXRot = client.player.getXRot();
-                hasRotation = true;
-            }
-
-            float[] targetAngles = calculateAngles(eyePos, aimPoint);
-            float angularGap = getAngleFrom(serverYRot, serverXRot, eyePos, aimPoint);
-
-            // Резкий флик при быстром стрейфе цели за спину (> 38°)
-            if (flickBurstTicks == 0 && angularGap > 38.0f) {
-                startFlickBurst(angularGap > 85.0f ? 3 : 2, angularGap);
-            }
-
-            // Срочная доводка в окне крита при падении
-            boolean inCritWindow = !client.player.onGround()
-                    && client.player.fallDistance > 0.02
-                    && client.player.getAttackStrengthScale(0.5f) >= 0.88f;
-            if (flickBurstTicks == 0 && critSnapCooldown == 0 && inCritWindow && angularGap > 9.0f) {
-                startFlickBurst(2, angularGap);
-                critSnapCooldown = 6;
-            }
-
-            float effectiveTargetYaw = targetAngles[0];
-            if (flickBurstTicks > 1 && Math.abs(flickOvershootYaw) > 0.01f) {
-                effectiveTargetYaw = Mth.wrapDegrees(effectiveTargetYaw + flickOvershootYaw);
-            }
-
-            float[] nextAngles = computeDynamicRotation(
-                    client,
-                    serverYRot,
-                    serverXRot,
-                    effectiveTargetYaw,
-                    targetAngles[1],
-                    true,
-                    true
-            );
-
-            serverYRot = nextAngles[0];
-            serverXRot = nextAngles[1];
-
-            if (flickBurstTicks > 0) {
-                flickBurstTicks--;
-                if (flickBurstTicks <= 1) {
-                    flickOvershootYaw = 0.0f;
-                }
-            }
-        } else {
+        if (currentTarget == null) {
             flickBurstTicks = 0;
+            onTargetHold = false;
             smoothReturnToCamera(client);
+            return;
+        }
+
+        if (!hasRotation) {
+            serverYRot = client.player.getYRot();
+            serverXRot = client.player.getXRot();
+            hasRotation = true;
+        }
+
+        // Если текущая ротация уже даёт попадание по цели, поворот не нужен: так нет вращения вокруг цели вплотную
+        // и нет лишних пакетов поворота.
+        onTargetHold = isOnTarget(client, eyePos, serverYRot, serverXRot, currentTarget);
+        if (onTargetHold && flickBurstTicks == 0) {
+            return;
+        }
+
+        Vec3 aimPoint = pickAimPoint(client, eyePos, currentTarget, serverYRot, serverXRot);
+        if (aimPoint == null) {
+            currentTarget = null;
+            flickBurstTicks = 0;
+            onTargetHold = false;
+            switchCooldownTicks = 2;
+            smoothReturnToCamera(client);
+            return;
+        }
+
+        float[] targetAngles = calculateAngles(eyePos, aimPoint);
+        float angularGap = getAngleFrom(serverYRot, serverXRot, eyePos, aimPoint);
+
+        if (flickBurstTicks == 0 && angularGap > 34.0f) {
+            startFlickBurst(angularGap > 85.0f ? 3 : 2, angularGap);
+        }
+
+        boolean inCritWindow = !client.player.onGround()
+                && client.player.fallDistance > 0.02
+                && client.player.getAttackStrengthScale(0.5f) >= 0.88f;
+        if (flickBurstTicks == 0 && critSnapCooldown == 0 && inCritWindow && angularGap > 9.0f) {
+            startFlickBurst(2, angularGap);
+            critSnapCooldown = 6;
+        }
+
+        float effectiveTargetYaw = targetAngles[0];
+        if (flickBurstTicks > 1 && Math.abs(flickOvershootYaw) > 0.01f) {
+            effectiveTargetYaw = Mth.wrapDegrees(effectiveTargetYaw + flickOvershootYaw);
+        }
+
+        float[] nextAngles = computeDynamicRotation(
+                client, serverYRot, serverXRot, effectiveTargetYaw, targetAngles[1], true, true);
+        serverYRot = nextAngles[0];
+        serverXRot = nextAngles[1];
+
+        if (flickBurstTicks > 0) {
+            flickBurstTicks--;
+            if (flickBurstTicks <= 1) {
+                flickOvershootYaw = 0.0f;
+            }
         }
     }
 
@@ -217,28 +215,7 @@ public class RotationManager {
         smoothReturnToCamera(client);
     }
 
-    private static void resetAimNoise() {
-        ThreadLocalRandom rng = ThreadLocalRandom.current();
-        noisePhase = rng.nextDouble(0.0, Math.PI * 2.0);
-        offsetX = rng.nextDouble(-0.04, 0.04);
-        offsetY = rng.nextDouble(-0.07, 0.07);
-        offsetZ = rng.nextDouble(-0.04, 0.04);
-    }
-
-    private static void updateAimNoise() {
-        ThreadLocalRandom rng = ThreadLocalRandom.current();
-        noisePhase += 0.21 + rng.nextDouble(0.0, 0.14);
-
-        double targetX = Math.sin(noisePhase) * 0.055 + rng.nextDouble(-0.015, 0.015);
-        double targetY = Math.cos(noisePhase * 0.71) * 0.085 + rng.nextDouble(-0.02, 0.02);
-        double targetZ = Math.cos(noisePhase * 1.13) * 0.055 + rng.nextDouble(-0.015, 0.015);
-
-        offsetX = Mth.lerp(0.24, offsetX, Mth.clamp(targetX, -0.075, 0.075));
-        offsetY = Mth.lerp(0.24, offsetY, Mth.clamp(targetY, -0.105, 0.105));
-        offsetZ = Mth.lerp(0.24, offsetZ, Mth.clamp(targetZ, -0.075, 0.075));
-    }
-
-    private static boolean isValidTarget(Minecraft client, Player target, Vec3 eyePos, float allowedFov) {
+    private static boolean isValidTarget(Minecraft client, Player target, Vec3 eyePos, float yaw, float pitch, float range) {
         if (target == null || target == client.player) {
             return false;
         }
@@ -250,66 +227,72 @@ public class RotationManager {
         }
 
         Vec3 closest = getClosestPoint(eyePos, target.getBoundingBox());
-        if (eyePos.distanceTo(closest) > trackRange) {
+        if (eyePos.distanceTo(closest) > range) {
             return false;
         }
-
-        Vec3 visiblePoint = getVisibleAimPoint(client, eyePos, target, false);
-        if (visiblePoint == null) {
-            return false;
-        }
-
-        if (allowedFov >= 360.0f) {
-            return true;
-        }
-
-        return getAngleDifference(client.player, visiblePoint) <= allowedFov / 2.0f;
+        return pickAimPoint(client, eyePos, target, yaw, pitch) != null;
     }
 
     /**
-     * Выбирает видимую точку внутри реального хитбокса цели с лёгким упреждением по скорости
-     * противника (компенсация одностороннего пинга без выхода за границы хитбокса).
+     * Из точек внутри хитбокса (с отступом от краёв) выбирает видимую, до которой нужен наименьший поворот
+     * от текущей ротации. Центр или голова не используются как фиксированная цель.
      */
-    private static Vec3 getVisibleAimPoint(Minecraft client, Vec3 eyePos, Player target, boolean applyNoiseAndLead) {
+    private static Vec3 pickAimPoint(Minecraft client, Vec3 eyePos, Player target, float yaw, float pitch) {
         AABB box = target.getBoundingBox();
-        Vec3 center = box.getCenter();
-        double minY = box.minY + box.getYsize() * 0.25;
-        double chestY = box.minY + box.getYsize() * 0.56;
-        double headY = box.minY + box.getYsize() * 0.84;
 
-        double nx = applyNoiseAndLead ? offsetX : 0.0;
-        double ny = applyNoiseAndLead ? offsetY : 0.0;
-        double nz = applyNoiseAndLead ? offsetZ : 0.0;
+        double leadTicks = Mth.clamp(PingTracker.getOneWayTicks() * 0.42, 0.0, 0.85);
+        double leadX = Mth.clamp((target.getX() - target.xo) * leadTicks, -0.12, 0.12);
+        double leadZ = Mth.clamp((target.getZ() - target.zo) * leadTicks, -0.12, 0.12);
 
-        // Упреждение по горизонтальной скорости цели под текущий пинг (строго внутри реального AABB)
-        double leadX = 0.0;
-        double leadZ = 0.0;
-        if (applyNoiseAndLead) {
-            double leadTicks = Mth.clamp(PingTracker.getOneWayTicks() * 0.42, 0.0, 0.85);
-            // Скорость чужого игрока берём из смещения позиции за тик: deltaMovement у удалённых игроков почти всегда нулевой
-            double velX = target.getX() - target.xo;
-            double velZ = target.getZ() - target.zo;
-            leadX = Mth.clamp(velX * leadTicks, -0.12, 0.12);
-            leadZ = Mth.clamp(velZ * leadTicks, -0.12, 0.12);
+        double minX = box.minX + AIM_INSET;
+        double maxX = box.maxX - AIM_INSET;
+        double minZ = box.minZ + AIM_INSET;
+        double maxZ = box.maxZ - AIM_INSET;
+        double[] xs = {minX, (minX + maxX) * 0.5, maxX};
+        double[] zs = {minZ, (minZ + maxZ) * 0.5, maxZ};
+        double[] yFractions = {0.32, 0.55, 0.75, 0.90};
+
+        List<Vec3> candidates = new ArrayList<>(xs.length * zs.length * yFractions.length);
+        for (double fy : yFractions) {
+            double y = Mth.clamp(box.minY + box.getYsize() * fy, box.minY + AIM_INSET, box.maxY - AIM_INSET);
+            for (double x : xs) {
+                for (double z : zs) {
+                    double px = Mth.clamp(x + leadX, box.minX + 0.04, box.maxX - 0.04);
+                    double pz = Mth.clamp(z + leadZ, box.minZ + 0.04, box.maxZ - 0.04);
+                    candidates.add(new Vec3(px, y, pz));
+                }
+            }
         }
 
-        double safeX = Mth.clamp(center.x + nx + leadX, box.minX + 0.12, box.maxX - 0.12);
-        double safeZ = Mth.clamp(center.z + nz + leadZ, box.minZ + 0.12, box.maxZ - 0.12);
-        double primaryY = Mth.clamp(Mth.clamp(eyePos.y, chestY, headY) + ny, chestY - 0.10, headY);
+        candidates.sort(Comparator.comparingDouble(pt -> getAngleFrom(yaw, pitch, eyePos, pt)));
 
-        Vec3[] candidates = new Vec3[]{
-                new Vec3(safeX, primaryY, safeZ),
-                new Vec3(center.x, headY, center.z),
-                new Vec3(center.x, chestY, center.z),
-                new Vec3(center.x, minY, center.z)
-        };
-
+        int checked = 0;
         for (Vec3 point : candidates) {
+            if (checked++ >= 8) {
+                break;
+            }
             if (eyePos.distanceTo(point) <= trackRange + 0.25 && hasLineOfSight(client, eyePos, point)) {
                 return point;
             }
         }
         return null;
+    }
+
+    /**
+     * Попадает ли луч текущей ротации в слегка уменьшенный хитбокс цели в пределах досягаемости.
+     */
+    private static boolean isOnTarget(Minecraft client, Vec3 eyePos, float yaw, float pitch, Player target) {
+        AABB inner = target.getBoundingBox().inflate(-AIM_HOLD_INSET);
+        if (inner.contains(eyePos)) {
+            return true;
+        }
+        Vec3 end = eyePos.add(calculateViewVector(pitch, yaw).scale(baseAttackReach));
+        Optional<Vec3> hit = inner.clip(eyePos, end);
+        if (hit.isEmpty()) {
+            return false;
+        }
+        Vec3 point = hit.get();
+        return eyePos.distanceTo(point) <= baseAttackReach - 0.05 && hasLineOfSight(client, eyePos, point);
     }
 
     private static boolean hasLineOfSight(Minecraft client, Vec3 start, Vec3 end) {
@@ -392,7 +375,16 @@ public class RotationManager {
         float clientYRot = client.player.getYRot();
         float clientXRot = client.player.getXRot();
 
-        // Yaw здесь не заворачиваем: ванильная камера хранит непрерывный угол, и разрыв в 360° на сервере выглядит как нечеловеческий поворот
+        // Серверный yaw мог накрутить целые обороты. Сдвигаем камеру на кратное 360° (визуально незаметно),
+        // чтобы возврат шёл по кратчайшему пути, а в пакетах не было скачка на 360°.
+        float turns = Math.round((serverYRot - clientYRot) / 360.0f) * 360.0f;
+        if (turns != 0.0f) {
+            client.player.setYRot(clientYRot + turns);
+            client.player.yRotO += turns;
+            clientYRot += turns;
+            SALog.event("ROT", "camera yaw shifted by %.0f deg to match accumulated server yaw", turns);
+        }
+
         float diffYaw = Math.abs(clientYRot - serverYRot);
         float diffPitch = Math.abs(clientXRot - serverXRot);
 
@@ -403,15 +395,7 @@ public class RotationManager {
             return;
         }
 
-        float[] returned = computeDynamicRotation(
-                client,
-                serverYRot,
-                serverXRot,
-                clientYRot,
-                clientXRot,
-                false,
-                false
-        );
+        float[] returned = computeDynamicRotation(client, serverYRot, serverXRot, clientYRot, clientXRot, false, false);
         serverYRot = returned[0];
         serverXRot = returned[1];
     }
@@ -424,6 +408,7 @@ public class RotationManager {
         critSnapCooldown = 0;
         sentValid = false;
         spoofActive = false;
+        onTargetHold = false;
         if (client.player != null) {
             serverYRot = client.player.getYRot();
             serverXRot = client.player.getXRot();
@@ -471,10 +456,10 @@ public class RotationManager {
         if (dYaw != 0.0f || dPitch != 0.0f) {
             double yawCounts = dYaw / gcd;
             double pitchCounts = dPitch / gcd;
-            SALog.event("ROT", "yaw=%.4f pitch=%.4f dYaw=%.4f dPitch=%.4f counts=(%.3f, %.3f) resid=(%.4f, %.4f) flick=%d enabled=%b",
+            SALog.event("ROT", "yaw=%.4f pitch=%.4f dYaw=%.4f dPitch=%.4f counts=(%.3f, %.3f) resid=(%.4f, %.4f) flick=%d hold=%b enabled=%b",
                     serverYRot, serverXRot, dYaw, dPitch, yawCounts, pitchCounts,
                     yawCounts - Math.rint(yawCounts), pitchCounts - Math.rint(pitchCounts),
-                    flickBurstTicks, enabled);
+                    flickBurstTicks, onTargetHold, enabled);
         }
         loggedYRot = serverYRot;
         loggedXRot = serverXRot;
@@ -563,17 +548,17 @@ public class RotationManager {
             float jitter = 0.93f + rng.nextFloat() * 0.14f;
 
             dynamicFactor = Mth.clamp(flickFactor * ballisticProfile * jitter, 0.36f, 0.80f);
-            maxCounts = (flickBurstTicks == 1) ? 138 : flickMaxMouseCounts; // ~34° на торможении, ~61° в пике
+            maxCounts = degToCounts((flickBurstTicks == 1) ? flickSettleDegPerTick : flickMaxDegPerTick, gcd);
         } else if (trackingTarget) {
             float normalizedDist = Mth.clamp(totalDistance / 32.0f, 0.0f, 1.0f);
             float curveMultiplier = 0.72f + 0.45f * (float) Math.sin(normalizedDist * Math.PI * 0.5);
             float jitter = 0.88f + rng.nextFloat() * 0.24f;
 
             dynamicFactor = Mth.clamp(calmTrackFactor * curveMultiplier * jitter, 0.15f, 0.42f);
-            maxCounts = calmMaxMouseCounts;
+            maxCounts = degToCounts(calmMaxDegPerTick, gcd);
         } else {
             dynamicFactor = 0.36f + rng.nextFloat() * 0.08f;
-            maxCounts = 130;
+            maxCounts = degToCounts(returnMaxDegPerTick, gcd);
         }
 
         float stepYaw = rawDeltaYaw * dynamicFactor;
@@ -599,6 +584,10 @@ public class RotationManager {
         float nextYaw = currentYaw + yawCounts * gcd;
         float nextPitch = Mth.clamp(currentPitch + pitchCounts * gcd, -90.0f, 90.0f);
         return new float[]{nextYaw, nextPitch};
+    }
+
+    private static int degToCounts(float degrees, float gcd) {
+        return Math.max(1, Math.round(degrees / gcd));
     }
 
     public static float getMouseGcd(Minecraft client) {
@@ -637,10 +626,6 @@ public class RotationManager {
         float pitch = (float) (-Math.toDegrees(Math.atan2(diffY, distXZ)));
 
         return new float[]{Mth.wrapDegrees(yaw), Mth.clamp(pitch, -90.0f, 90.0f)};
-    }
-
-    private static float getAngleDifference(Player player, Vec3 targetPos) {
-        return getAngleFrom(player.getYRot(), player.getXRot(), player.getEyePosition(), targetPos);
     }
 
     private static float getAngleFrom(float fromYaw, float fromPitch, Vec3 eyePos, Vec3 targetPos) {

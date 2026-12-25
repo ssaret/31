@@ -54,6 +54,23 @@ public abstract class LocalPlayerMixin {
         }
     }
 
+    @Unique
+    private int headBodyLogCounter = 0;
+
+    @Inject(method = "tick", at = @At("RETURN"))
+    private void onTickReturn(CallbackInfo ci) {
+        LocalPlayer player = (LocalPlayer) (Object) this;
+        if (!RotationManager.hasRotation()) {
+            return;
+        }
+        // Голова локальной модели всегда должна следовать камере, а не подменённому серверному yaw
+        if (headBodyLogCounter++ % 10 == 0) {
+            SALog.event("HEADBODY", "cam=%.2f head=%.2f body=%.2f srv=%.2f", player.getYRot(),
+                    player.yHeadRot, player.yBodyRot, RotationManager.getServerYRot());
+        }
+        player.yHeadRot = player.getYRot();
+    }
+
     @Inject(method = "aiStep", at = @At("HEAD"))
     private void onAiStepHead(CallbackInfo ci) {
         LocalPlayer player = (LocalPlayer) (Object) this;
