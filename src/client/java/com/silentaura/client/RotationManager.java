@@ -168,7 +168,7 @@ public class RotationManager {
             currentTarget = null;
             flickBurstTicks = 0;
             onTargetHold = false;
-            switchCooldownTicks = ThreadLocalRandom.current().nextInt(2, 4);
+            switchCooldownTicks = ThreadLocalRandom.current().nextInt(3, 7);
         }
 
         if (currentTarget == null && switchCooldownTicks == 0) {
@@ -641,6 +641,12 @@ public class RotationManager {
         long yawCounts = Math.round(stepYaw / gcd);
         long pitchCounts = Math.round(stepPitch / gcd);
 
+        // Человеческий шум (только при сопровождении цели, в целых отсчётах мыши)
+        if (humanNoise && trackingTarget && !isSharpFlick) {
+            yawCounts += Math.round(pink(PINK_YAW, rng) * noiseYawDeg / gcd);
+            pitchCounts += Math.round(pink(PINK_PITCH, rng) * noisePitchDeg / gcd);
+        }
+
         // Ограничиваем скорость в отсчётах сенсора мыши (800-1000 DPI @ 65% sens)
         double totalCounts = Math.hypot(yawCounts, pitchCounts);
         if (totalCounts > maxCounts) {
@@ -658,6 +664,27 @@ public class RotationManager {
         float nextYaw = currentYaw + yawCounts * gcd;
         float nextPitch = Mth.clamp(currentPitch + pitchCounts * gcd, -90.0f, 90.0f);
         return new float[]{nextYaw, nextPitch};
+    }
+
+    // Розовый шум (фильтр Пола Келле): низкочастотный дрейф + немного тремора, как у руки.
+    // Всегда переводится в целые отсчёты мыши, поэтому сетка GCD не нарушается.
+    public static boolean humanNoise = true;
+    public static float noiseYawDeg = 0.35f;
+    public static float noisePitchDeg = 0.22f;
+    private static final float[] PINK_YAW = new float[7];
+    private static final float[] PINK_PITCH = new float[7];
+
+    private static float pink(float[] b, ThreadLocalRandom rng) {
+        float white = rng.nextFloat() * 2.0f - 1.0f;
+        b[0] = 0.99886f * b[0] + white * 0.0555179f;
+        b[1] = 0.99332f * b[1] + white * 0.0750759f;
+        b[2] = 0.96900f * b[2] + white * 0.1538520f;
+        b[3] = 0.86650f * b[3] + white * 0.3104856f;
+        b[4] = 0.55000f * b[4] + white * 0.5329522f;
+        b[5] = -0.7616f * b[5] - white * 0.0168980f;
+        float out = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + white * 0.5362f;
+        b[6] = white * 0.115926f;
+        return out * 0.11f;
     }
 
     private static int degToCounts(float degrees, float gcd) {
