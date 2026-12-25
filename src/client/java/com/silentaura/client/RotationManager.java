@@ -38,6 +38,13 @@ public class RotationManager {
     public static float flickSettleDegPerTick = 14.0f;
     public static float returnMaxDegPerTick = 12.0f;
 
+    // Голова (серверная ротация) отклоняется от камеры не более чем на этот угол по yaw и pitch.
+    // За пределами конуса камера/тело поворачивается к цели сама.
+    public static float maxHeadOffsetDeg = 45.0f;
+    public static boolean bodyFollow = true;
+    public static float bodyTurnMaxDegPerTick = 14.0f;
+    public static float bodyTurnFactor = 0.40f;
+
     public static float calmTrackFactor = 0.30f;
     public static float flickFactor = 0.68f;
 
@@ -70,7 +77,62 @@ public class RotationManager {
     private static float flickOvershootYaw = 0.0f;
     private static int critSnapCooldown = 0;
 
+    // Доворот камеры (тела), применяется в конце тика, чтобы клиент интерполировал его плавно
+    private static float pendingBodyYaw = 0.0f;
+    private static float pendingBodyPitch = 0.0f;
+
+    private static boolean withinCone(Minecraft client, float yaw, float pitch) {
+        float camYaw = client.player.getYRot() + pendingBodyYaw;
+        float camPitch = Mth.clamp(client.player.getXRot() + pendingBodyPitch, -90.0f, 90.0f);
+        return Math.abs(Mth.wrapDegrees(yaw - camYaw)) <= maxHeadOffsetDeg + 0.01f
+                && Math.abs(pitch - camPitch) <= maxHeadOffsetDeg + 0.01f;
+    }
+
+    /** Считает доворот камеры к цели, если цель вне конуса maxHeadOffsetDeg. Квантуется по сетке мыши. */
+    private static void planBodyTurn(Minecraft client, float tgtYaw, float tgtPitch) {
+        pendingBodyYaw = 0.0f;
+        pendingBodyPitch = 0.0f;
+        if (!bodyFollow) {
+            return;
+        }
+        float gcd = getMouseGcd(client);
+        float dYaw = Mth.wrapDegrees(tgtYaw - client.player.getYRot());
+        float excessYaw = Math.abs(dYaw) - maxHeadOffsetDeg;
+        if (excessYaw > 0.0f) {
+            float step = Math.min(excessYaw * bodyTurnFactor + 0.5f, bodyTurnMaxDegPerTick);
+            step = Math.min(step, excessYaw);
+            int counts = Math.max(1, Math.round(step / gcd));
+            pendingBodyYaw = Math.signum(dYaw) * Math.min(counts * gcd, Math.max(excessYaw, gcd));
+        }
+        float dPitch = tgtPitch - client.player.getXRot();
+        float excessPitch = Math.abs(dPitch) - maxHeadOffsetDeg;
+        if (excessPitch > 0.0f) {
+            float step = Math.min(excessPitch * bodyTurnFactor + 0.5f, bodyTurnMaxDegPerTick);
+            step = Math.min(step, excessPitch);
+            int counts = Math.max(1, Math.round(step / gcd));
+            pendingBodyPitch = Math.signum(dPitch) * Math.min(counts * gcd, Math.max(excessPitch, gcd));
+        }
+    }
+
+    /** Вызывается в конце LocalPlayer.tick: поворачивает камеру к цели. */
+    public static void applyBodyTurn(Minecraft client) {
+        if (client.player == null || (pendingBodyYaw == 0.0f && pendingBodyPitch == 0.0f)) {
+            return;
+        }
+        float y = pendingBodyYaw;
+        float x = pendingBodyPitch;
+        pendingBodyYaw = 0.0f;
+        pendingBodyPitch = 0.0f;
+        float newPitch = Mth.clamp(client.player.getXRot() + x, -90.0f, 90.0f);
+        client.player.setYRot(client.player.getYRot() + y);
+        client.player.setXRot(newPitch);
+        SALog.event("BODYTURN", "camera turned yaw=%.2f pitch=%.2f -> cam=%.2f/%.2f", y, x,
+                client.player.getYRot(), client.player.getXRot());
+    }
+
     public static void updateTarget(Minecraft client) {
+        pendingBodyYaw = 0.0f;
+        pendingBodyPitch = 0.0f;
         if (client.player == null || client.level == null) {
             hardReset(client);
             return;
@@ -145,8 +207,11 @@ public class RotationManager {
 
         // Если текущая ротация уже даёт попадание по цели, поворот не нужен: так нет вращения вокруг цели вплотную
         // и нет лишних пакетов поворота.
-        onTargetHold = isOnTarget(client, eyePos, serverYRot, serverXRot, currentTarget);
+        onTargetHold = isOnTarget(client, eyePos, serverYRot, serverXRot, currentTarget)
+                && withinCone(client, serverYRot, serverXRot);
         if (onTargetHold && flickBurstTicks == 0) {
+            pendingBodyYaw = 0.0f;
+            pendingBodyPitch = 0.0f;
             return;
         }
 
@@ -180,8 +245,17 @@ public class RotationManager {
             effectiveTargetYaw = Mth.wrapDegrees(effectiveTargetYaw + flickOvershootYaw);
         }
 
+        // Конус головы: цель вне ±maxHeadOffsetDeg => доворачиваем камеру, голову ограничиваем границей конуса
+        planBodyTurn(client, effectiveTargetYaw, targetAngles[1]);
+        float refYaw = client.player.getYRot() + pendingBodyYaw;
+        float refPitch = Mth.clamp(client.player.getXRot() + pendingBodyPitch, -90.0f, 90.0f);
+        float clampedYaw = refYaw + Mth.clamp(Mth.wrapDegrees(effectiveTargetYaw - refYaw),
+                -maxHeadOffsetDeg, maxHeadOffsetDeg);
+        float clampedPitch = Mth.clamp(targetAngles[1], refPitch - maxHeadOffsetDeg, refPitch + maxHeadOffsetDeg);
+        clampedPitch = Mth.clamp(clampedPitch, -90.0f, 90.0f);
+
         float[] nextAngles = computeDynamicRotation(
-                client, serverYRot, serverXRot, effectiveTargetYaw, targetAngles[1], true, true);
+                client, serverYRot, serverXRot, clampedYaw, clampedPitch, true, true);
         serverYRot = nextAngles[0];
         serverXRot = nextAngles[1];
 

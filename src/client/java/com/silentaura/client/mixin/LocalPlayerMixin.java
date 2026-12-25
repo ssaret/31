@@ -60,6 +60,7 @@ public abstract class LocalPlayerMixin {
     @Inject(method = "tick", at = @At("RETURN"))
     private void onTickReturn(CallbackInfo ci) {
         LocalPlayer player = (LocalPlayer) (Object) this;
+        RotationManager.applyBodyTurn(net.minecraft.client.Minecraft.getInstance());
         if (!RotationManager.hasRotation()) {
             return;
         }
