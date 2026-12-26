@@ -23,8 +23,8 @@ public class RotationManager {
     // Базовая дистанция удара (адаптируется через PingTracker в пределах 2.80 - 2.95 блока)
     public static float baseAttackReach = 2.94f;
     // Захват цели начинается ближе, а сопровождение держится дальше: гистерезис против мигания цели на границе
-    public static float acquireRange = 3.05f;
-    public static float trackRange = 3.40f;
+    public static float acquireRange = 4.60f;
+    public static float trackRange = 6.00f;
     public static float acquireFov = 360.0f;
     public static float lockFov = 360.0f;
 
@@ -40,8 +40,8 @@ public class RotationManager {
 
     // Голова (серверная ротация) отклоняется от камеры не более чем на этот угол по yaw и pitch.
     // За пределами конуса камера/тело поворачивается к цели сама.
-    public static float maxHeadOffsetDeg = 45.0f;
-    public static boolean bodyFollow = true;
+    public static float maxHeadOffsetDeg = 180.0f;
+    public static boolean bodyFollow = false;
     // Режим ротации: false = классическая (исправленная), true = обучаемая нейро-ротация
     public static boolean neuralMode = false;
     // Предел изменения скорости поворота между тиками (градусов/тик за тик): гасит снапы
@@ -108,6 +108,17 @@ public class RotationManager {
 
     // Пауза при смене цели (против Vulcan KillAura Switch-чеков)
     private static int switchCooldownTicks = 0;
+
+    // Анти-бан «отвод»: короткое отклонение прицела в сторону и мгновенный возврат (только между ударами)
+    public static boolean fakeDeviation = true;
+    private static int fakeTicksLeft = 0;
+    private static int fakeNextIn = 20;
+    private static float fakeYaw = 0.0f;
+    private static float fakePitch = 0.0f;
+
+    private static Vec3 fallbackAim(Player t) {
+        return new Vec3(t.getX(), t.getY() + t.getBbHeight() * 0.7, t.getZ());
+    }
 
     // Состояние баллистического флика
     private static int flickBurstTicks = 0;
@@ -202,11 +213,11 @@ public class RotationManager {
         float curYaw = hasRotation ? serverYRot : client.player.getYRot();
         float curPitch = hasRotation ? serverXRot : client.player.getXRot();
 
-        if (currentTarget != null && !isValidTarget(client, currentTarget, eyePos, curYaw, curPitch, trackRange)) {
+        if (currentTarget != null && !isTrackable(client, currentTarget, eyePos)) {
             currentTarget = null;
             flickBurstTicks = 0;
             onTargetHold = false;
-            switchCooldownTicks = ThreadLocalRandom.current().nextInt(3, 7);
+            fakeTicksLeft = 0;
         }
 
         if (currentTarget == null && switchCooldownTicks == 0) {
@@ -248,7 +259,8 @@ public class RotationManager {
         if (zoneCycling) {
             advanceZone();
         }
-        onTargetHold = isOnTarget(client, eyePos, serverYRot, serverXRot, currentTarget)
+        updateFake(client);
+        onTargetHold = fakeTicksLeft == 0 && isOnTarget(client, eyePos, serverYRot, serverXRot, currentTarget)
                 && withinCone(client, serverYRot, serverXRot)
                 && zoneClose(client, eyePos);
         if (onTargetHold && flickBurstTicks == 0) {
@@ -261,12 +273,8 @@ public class RotationManager {
 
         Vec3 aimPoint = pickAimPoint(client, eyePos, currentTarget, serverYRot, serverXRot);
         if (aimPoint == null) {
-            currentTarget = null;
-            flickBurstTicks = 0;
-            onTargetHold = false;
-            switchCooldownTicks = 2;
-            smoothReturnToCamera(client);
-            return;
+            // Цель не теряем: нет прямой видимости — целимся в корпус
+            aimPoint = fallbackAim(currentTarget);
         }
 
         float[] targetAngles = calculateAngles(eyePos, aimPoint);
@@ -297,6 +305,10 @@ public class RotationManager {
         float clampedYaw = refYaw + Mth.clamp(Mth.wrapDegrees(effectiveTargetYaw - refYaw),
                 -maxHeadOffsetDeg, maxHeadOffsetDeg);
         float clampedPitch = Mth.clamp(targetAngles[1], refPitch - maxHeadOffsetDeg, refPitch + maxHeadOffsetDeg);
+        if (fakeTicksLeft > 0) {
+            clampedYaw += fakeYaw;
+            clampedPitch += fakePitch;
+        }
         clampedPitch = Mth.clamp(clampedPitch, -90.0f, 90.0f);
 
         float[] nextAngles = null;
@@ -335,10 +347,43 @@ public class RotationManager {
     public static void clearTargetAndReturn(Minecraft client) {
         if (currentTarget != null) {
             currentTarget = null;
-            switchCooldownTicks = 2;
         }
+        fakeTicksLeft = 0;
         flickBurstTicks = 0;
         smoothReturnToCamera(client);
+    }
+
+    /** Цель остаётся, пока жива и в trackRange; видимость не обязательна. */
+    private static boolean isTrackable(Minecraft client, Player target, Vec3 eyePos) {
+        if (target == null || target == client.player || !target.isAlive() || target.isSpectator()) {
+            return false;
+        }
+        if (FriendManager.isFriend(target.getName().getString())) {
+            return false;
+        }
+        return eyePos.distanceTo(getClosestPoint(eyePos, target.getBoundingBox())) <= trackRange;
+    }
+
+    /** Планировщик отвода: только пока удар не готов; всегда возвращается к цели через 2–3 тика. */
+    private static void updateFake(Minecraft client) {
+        float strength = client.player.getAttackStrengthScale(0.5f);
+        if (!fakeDeviation || strength >= 0.9f) {
+            fakeTicksLeft = 0;
+            return;
+        }
+        if (fakeTicksLeft > 0) {
+            fakeTicksLeft--;
+            return;
+        }
+        if (--fakeNextIn > 0) {
+            return;
+        }
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        fakeTicksLeft = r.nextInt(2, 4);
+        fakeNextIn = r.nextInt(15, 41);
+        fakeYaw = (r.nextBoolean() ? 1.0f : -1.0f) * (6.0f + r.nextFloat() * 8.0f);
+        fakePitch = (r.nextFloat() - 0.5f) * 8.0f;
+        SALog.event("FAKE", "deviation yaw=%.1f pitch=%.1f ticks=%d", fakeYaw, fakePitch, fakeTicksLeft);
     }
 
     private static boolean isValidTarget(Minecraft client, Player target, Vec3 eyePos, float yaw, float pitch, float range) {

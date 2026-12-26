@@ -132,6 +132,14 @@ public class SilentAuraScreen extends Screen {
                     rebuildWidgets();
                 }).bounds(cx - 154, y, 308, 20).build());
 
+        y += 24;
+        addRenderableWidget(Button.builder(Component.literal(
+                        "Отвод (анти-бан): " + (RotationManager.fakeDeviation ? "вкл" : "выкл")),
+                b -> {
+                    RotationManager.fakeDeviation = !RotationManager.fakeDeviation;
+                    rebuildWidgets();
+                }).bounds(cx - 154, y, 308, 20).build());
+
         addRenderableWidget(Button.builder(Component.literal("Закрыть"), b -> onClose())
                 .bounds(cx - 50, this.height - 30, 100, 20).build());
     }
