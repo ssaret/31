@@ -69,6 +69,7 @@ public abstract class LocalPlayerMixin {
             SALog.event("HEADBODY", "cam=%.2f head=%.2f body=%.2f srv=%.2f", player.getYRot(),
                     player.yHeadRot, player.yBodyRot, RotationManager.getServerYRot());
         }
+        // Голова модели рисуется отдельным миксином рендера; логическая yHeadRot остаётся камерой
         player.yHeadRot = player.getYRot();
     }
 

@@ -5,7 +5,8 @@
   "client": [
     "LocalPlayerMixin",
     "KeyboardInputMixin",
-    "ClientPacketListenerMixin"
+    "ClientPacketListenerMixin",
+    "LivingEntityRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1
