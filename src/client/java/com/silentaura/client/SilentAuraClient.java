@@ -62,6 +62,7 @@ public class SilentAuraClient implements ClientModInitializer {
         ClientTickEvents.START_CLIENT_TICK.register(NeuroRotation::onStartTick);
         ClientTickEvents.END_CLIENT_TICK.register(this::onEndTick);
         NeuroCommands.register();
+        Settings.load();
     }
 
     private static final Pattern ANTICHEAT_CHAT = Pattern.compile(

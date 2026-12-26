@@ -21,10 +21,10 @@ public class RotationManager {
     public static boolean strictMovementQuantization = true;
 
     // Базовая дистанция удара (адаптируется через PingTracker в пределах 2.80 - 2.95 блока)
-    public static float baseAttackReach = 2.94f;
+    public static float baseAttackReach = 3.00f;
     // Захват цели начинается ближе, а сопровождение держится дальше: гистерезис против мигания цели на границе
-    public static float acquireRange = 4.60f;
-    public static float trackRange = 6.00f;
+    public static float acquireRange = 3.00f;
+    public static float trackRange = 3.30f;
     public static float acquireFov = 360.0f;
     public static float lockFov = 360.0f;
 
@@ -112,6 +112,7 @@ public class RotationManager {
     // Анти-бан «отвод»: короткое отклонение прицела в сторону и мгновенный возврат (только между ударами)
     public static boolean fakeDeviation = true;
     private static int fakeTicksLeft = 0;
+    private static int lostSightTicks = 0;
     private static int fakeNextIn = 20;
     private static float fakeYaw = 0.0f;
     private static float fakePitch = 0.0f;
@@ -227,7 +228,18 @@ public class RotationManager {
         float curYaw = hasRotation ? serverYRot : client.player.getYRot();
         float curPitch = hasRotation ? serverXRot : client.player.getXRot();
 
-        if (currentTarget != null && !isTrackable(client, currentTarget, eyePos)) {
+        boolean sightLost = false;
+        if (currentTarget != null && isTrackable(client, currentTarget, eyePos)) {
+            if (pickAimPoint(client, eyePos, currentTarget, curYaw, curPitch) == null) {
+                sightLost = ++lostSightTicks > 3; // цель за стеной дольше 3 тиков — отпускаем
+            } else {
+                lostSightTicks = 0;
+            }
+        } else if (currentTarget != null) {
+            sightLost = true;
+        }
+        if (sightLost) {
+            lostSightTicks = 0;
             currentTarget = null;
             flickBurstTicks = 0;
             onTargetHold = false;

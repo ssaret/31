@@ -153,6 +153,26 @@ public final class NeuroRotation {
     }
 
     public static boolean load(String name) {
+        boolean ok = loadRaw(name);
+        if (ok) {
+            RotationManager.neuralMode = true;
+            Settings.save();
+        }
+        return ok;
+    }
+
+    /** Ключ активной модели для load(): name, name.gru или name.pat. */
+    public static String activeKey() {
+        if (pat != null) {
+            return pat.name + ".pat";
+        }
+        if (gru != null) {
+            return gru.name + ".gru";
+        }
+        return active == null ? null : active.name;
+    }
+
+    static boolean loadRaw(String name) {
         if (name.endsWith(".pat")) {
             return loadPat(name.substring(0, name.length() - 4));
         }
@@ -752,6 +772,10 @@ public final class NeuroRotation {
                 }
             } catch (Exception e) {
                 msg = "§cОбучение не удалось: " + e;
+            }
+            if (msg.startsWith("§a")) {
+                RotationManager.neuralMode = true;
+                Settings.save();
             }
             training = false;
             final String out = msg;

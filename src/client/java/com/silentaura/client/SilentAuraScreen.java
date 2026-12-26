@@ -12,6 +12,14 @@ import java.util.List;
 public class SilentAuraScreen extends Screen {
     private EditBox nameBox;
 
+    private String notice = "";
+
+    @Override
+    public void onClose() {
+        Settings.save();
+        super.onClose();
+    }
+
     public SilentAuraScreen() {
         super(Component.literal("Silent Aura"));
     }
@@ -25,6 +33,7 @@ public class SilentAuraScreen extends Screen {
                         (!RotationManager.neuralMode ? "[Классика] " : "Классика"))
                 , b -> {
                     RotationManager.neuralMode = false;
+                    Settings.save();
                     rebuildWidgets();
                 }).bounds(cx - 154, y, 150, 20).build());
         addRenderableWidget(Button.builder(Component.literal(
@@ -32,6 +41,9 @@ public class SilentAuraScreen extends Screen {
                 , b -> {
                     if (NeuroRotation.hasModel()) {
                         RotationManager.neuralMode = true;
+                        Settings.save();
+                    } else {
+                        notice = "Нет модели: сначала запись (/train neu имя) или выбери модель из списка";
                     }
                     rebuildWidgets();
                 }).bounds(cx + 4, y, 150, 20).build());
@@ -45,10 +57,12 @@ public class SilentAuraScreen extends Screen {
                         NeuroRotation.isRecording() ? "Стоп и обучить" : "Запись"),
                 b -> {
                     if (NeuroRotation.isRecording()) {
-                        NeuroRotation.stopAndTrain(this.minecraft);
+                        String r = NeuroRotation.stopAndTrain(this.minecraft);
+                        notice = r == null ? "Обучение запущено в фоне..." : r.startsWith("OK:") ? r.substring(3) : r;
                     } else {
                         String name = nameBox.getValue().isBlank() ? "my" : nameBox.getValue().trim();
-                        NeuroRotation.startRecording(name, true);
+                        String r = NeuroRotation.startRecording(name, true);
+                        notice = r == null ? "Запись пошла: дерись, затем «Стоп и обучить»" : r;
                     }
                     rebuildWidgets();
                 }).bounds(cx + 4, y, 150, 20).build());
@@ -58,7 +72,7 @@ public class SilentAuraScreen extends Screen {
         int shown = Math.min(models.size(), 6);
         for (int i = 0; i < shown; i++) {
             final String n = models.get(i);
-            boolean act = n.equals(NeuroRotation.activeName());
+            boolean act = n.equals(NeuroRotation.activeKey());
             addRenderableWidget(Button.builder(Component.literal((act ? "* " : "") + n),
                     b -> {
                         NeuroRotation.load(n);
@@ -70,6 +84,7 @@ public class SilentAuraScreen extends Screen {
                         if (!NeuroRotation.hasModel()) {
                             RotationManager.neuralMode = false;
                         }
+                        Settings.save();
                         rebuildWidgets();
                     }).bounds(cx + 70, y, 84, 20).build());
             y += 24;
@@ -136,6 +151,9 @@ public class SilentAuraScreen extends Screen {
                 ? "Идёт запись: " + NeuroRotation.recordedSamples() + " сэмплов"
                 : (NeuroRotation.isTraining() ? "Идёт обучение..." : "Модели лежат в silentaura-logs/neuro");
         g.drawCenteredString(this.font, Component.literal(rec), this.width / 2, 96, 0xFF88CC88);
+        if (!notice.isEmpty()) {
+            g.drawCenteredString(this.font, Component.literal(notice), this.width / 2, this.height - 46, 0xFFFFCC66);
+        }
     }
 
     @Override
