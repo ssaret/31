@@ -24,6 +24,10 @@ import java.util.concurrent.ThreadLocalRandom;
 
 public class SilentAuraClient implements ClientModInitializer {
     public static boolean prioritizeCrits = true;
+    // Сброс спринта после удара: ticks > 0 фиксирует длительность, 0 = по пингу (2-3 тика)
+    public static int sprintResetTicks = 1;
+    // true = как ручной W-tap: на время сброса отпускается вперёд (без лишних пакетов), false = только setSprinting(false)
+    public static boolean sprintResetLegit = true;
     private static KeyMapping toggleKey;
     private static KeyMapping guiKey;
 
@@ -111,6 +115,10 @@ public class SilentAuraClient implements ClientModInitializer {
         if (sprintSuppressTicks > 0) {
             sprintSuppressTicks--;
         }
+    }
+
+    public static boolean isForwardReleased() {
+        return sprintResetLegit && sprintSuppressTicks > 0;
     }
 
     public static boolean isSprintSuppressed() {
@@ -218,7 +226,7 @@ public class SilentAuraClient implements ClientModInitializer {
 
         if (prioritizeCrits && isCriticalPhase(player) && player.isSprinting()) {
             player.setSprinting(false);
-            sprintSuppressTicks = PingTracker.getSprintSuppressTicks();
+            sprintSuppressTicks = sprintResetTicks > 0 ? sprintResetTicks : PingTracker.getSprintSuppressTicks();
         }
 
         logAttack(client, player, target);

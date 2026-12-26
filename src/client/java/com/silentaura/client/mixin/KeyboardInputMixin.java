@@ -27,6 +27,11 @@ public abstract class KeyboardInputMixin extends ClientInput {
             client.player.setSprinting(false);
         }
 
+        // Легитный W-tap: на время сброса спринта вперёд не жмётся (как при ручном отпускании W)
+        if (SilentAuraClient.isForwardReleased() && this.moveVector.y > 0.0f) {
+            this.moveVector = new Vec2(this.moveVector.x, 0.0f);
+        }
+
         if (!RotationManager.moveFix || !RotationManager.hasRotation() || RotationManager.isSuspended(client.player)) {
             return;
         }

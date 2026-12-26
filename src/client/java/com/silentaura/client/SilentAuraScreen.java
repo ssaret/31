@@ -75,6 +75,35 @@ public class SilentAuraScreen extends Screen {
             y += 24;
         }
 
+        y += 6;
+        float[] cones = {45.0f, 90.0f, 180.0f};
+        addRenderableWidget(Button.builder(Component.literal(
+                        RotationManager.maxHeadOffsetDeg >= 180.0f ? "Голова: 360°"
+                                : "Голова: ±" + (int) RotationManager.maxHeadOffsetDeg + "°"),
+                b -> {
+                    float cur = RotationManager.maxHeadOffsetDeg;
+                    float next = cones[0];
+                    for (int i = 0; i < cones.length; i++) {
+                        if (Math.abs(cones[i] - cur) < 0.5f) {
+                            next = cones[(i + 1) % cones.length];
+                        }
+                    }
+                    RotationManager.maxHeadOffsetDeg = next;
+                    rebuildWidgets();
+                }).bounds(cx - 154, y, 150, 20).build());
+        addRenderableWidget(Button.builder(Component.literal(
+                        "Сброс спринта: " + SilentAuraClient.sprintResetTicks + " тик"
+                                + (SilentAuraClient.sprintResetLegit ? " (W-tap)" : "")),
+                b -> {
+                    int t = SilentAuraClient.sprintResetTicks;
+                    if (t >= 3) {
+                        SilentAuraClient.sprintResetTicks = 0;
+                    } else {
+                        SilentAuraClient.sprintResetTicks = t + 1;
+                    }
+                    rebuildWidgets();
+                }).bounds(cx + 4, y, 150, 20).build());
+
         addRenderableWidget(Button.builder(Component.literal("Закрыть"), b -> onClose())
                 .bounds(cx - 50, this.height - 30, 100, 20).build());
     }
