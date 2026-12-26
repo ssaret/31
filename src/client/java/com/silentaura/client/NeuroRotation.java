@@ -630,14 +630,14 @@ public final class NeuroRotation {
 
     public static String startRecording(String name, int kind) {
         boolean gruMode = kind == 1;
-        recKind = kind;
-        NeuroPatterns.clearRecording();
         if (training) {
             return "Идёт обучение, подожди.";
         }
         if (recording) {
             return "Запись уже идёт: /train stop";
         }
+        recKind = kind;
+        NeuroPatterns.clearRecording();
         recName = safeName(name);
         recGru = gruMode;
         recBase = null;
