@@ -1,0 +1,556 @@
+package com.silentaura.client;
+
+import com.google.gson.Gson;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Stream;
+
+/**
+ * Обучаемая ротация: небольшая нейросеть (MLP 10-24-24-2), обученная имитировать движения мыши игрока
+ * при наведении на цель. Признаки берутся из состояния игры (угол до цели, дистанция, скорость цели,
+ * предыдущие повороты, земля/кулдаун), без анализа пикселей экрана.
+ *
+ * Файлы моделей лежат рядом с логами: &lt;папка игры&gt;/silentaura-logs/neuro/&lt;имя&gt;.json
+ */
+public final class NeuroRotation {
+    public static final int IN = 10;
+    public static final int H = 24;
+    public static final int OUT = 2;
+    private static final int MAX_SAMPLES = 40000;
+    private static final int MIN_SAMPLES = 400;
+    private static final Gson GSON = new Gson();
+
+    /** Данные модели (сериализуются в JSON). */
+    public static final class Model {
+        public String name;
+        public int samples;
+        public double loss;
+        public double[][] w1 = new double[H][IN];
+        public double[] b1 = new double[H];
+        public double[][] w2 = new double[H][H];
+        public double[] b2 = new double[H];
+        public double[][] w3 = new double[OUT][H];
+        public double[] b3 = new double[OUT];
+        /** Сколько тиков игрок ждал после готовности кулдауна перед ударом (эмпирическое распределение). */
+        public int[] attackSlack = new int[0];
+    }
+
+    private static Model active = null;
+
+    // состояние инференса
+    private static float prevErrYaw, prevErrPitch, prevDYaw, prevDPitch;
+    private static boolean infState = false;
+
+    // состояние записи
+    private static boolean recording = false;
+    private static String recName = null;
+    private static final List<float[]> samples = new ArrayList<>();
+    private static final List<Integer> slackSamples = new ArrayList<>();
+    private static boolean recHasPrev = false;
+    private static float recPrevCamYaw, recPrevCamPitch, recPrevErrYaw, recPrevErrPitch, recPrevDYaw, recPrevDPitch;
+    private static int recReadyTicks = 0;
+    private static float recPrevScale = 1.0f;
+    private static int recTicksSinceAttack = 40;
+    private static volatile boolean training = false;
+
+    private NeuroRotation() {}
+
+    // ---------------------------------------------------------------- файлы
+
+    public static Path dir() {
+        Path d = FabricLoader.getInstance().getGameDir().resolve("silentaura-logs").resolve("neuro");
+        try {
+            Files.createDirectories(d);
+        } catch (IOException ignored) {
+        }
+        return d;
+    }
+
+    private static String safeName(String name) {
+        return name.replaceAll("[^A-Za-z0-9_\\-]", "_");
+    }
+
+    public static List<String> listModels() {
+        List<String> out = new ArrayList<>();
+        try (Stream<Path> s = Files.list(dir())) {
+            s.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith(".json"))
+                    .map(n -> n.substring(0, n.length() - 5))
+                    .sorted()
+                    .forEach(out::add);
+        } catch (IOException ignored) {
+        }
+        return out;
+    }
+
+    public static boolean load(String name) {
+        Path p = dir().resolve(safeName(name) + ".json");
+        try (Reader r = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+            Model m = GSON.fromJson(r, Model.class);
+            if (m == null || m.w1 == null || m.w1.length != H) {
+                return false;
+            }
+            active = m;
+            resetState();
+            SALog.event("NEURO", "loaded model=%s samples=%d loss=%.5f", m.name, m.samples, m.loss);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean delete(String name) {
+        try {
+            boolean ok = Files.deleteIfExists(dir().resolve(safeName(name) + ".json"));
+            if (ok && active != null && safeName(name).equals(safeName(active.name))) {
+                active = null;
+            }
+            return ok;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static void save(Model m) throws IOException {
+        try (Writer w = Files.newBufferedWriter(dir().resolve(safeName(m.name) + ".json"), StandardCharsets.UTF_8)) {
+            GSON.toJson(m, w);
+        }
+    }
+
+    public static boolean hasModel() {
+        return active != null;
+    }
+
+    public static String activeName() {
+        return active == null ? null : active.name;
+    }
+
+    public static boolean isRecording() {
+        return recording;
+    }
+
+    public static boolean isTraining() {
+        return training;
+    }
+
+    public static int recordedSamples() {
+        return samples.size();
+    }
+
+    public static void resetState() {
+        infState = false;
+        prevDYaw = 0;
+        prevDPitch = 0;
+    }
+
+    // ---------------------------------------------------------------- нейросеть
+
+    private static double[] forward(Model m, double[] x, double[] h1, double[] h2) {
+        for (int i = 0; i < H; i++) {
+            double s = m.b1[i];
+            for (int j = 0; j < IN; j++) {
+                s += m.w1[i][j] * x[j];
+            }
+            h1[i] = Math.tanh(s);
+        }
+        for (int i = 0; i < H; i++) {
+            double s = m.b2[i];
+            for (int j = 0; j < H; j++) {
+                s += m.w2[i][j] * h1[j];
+            }
+            h2[i] = Math.tanh(s);
+        }
+        double[] y = new double[OUT];
+        for (int i = 0; i < OUT; i++) {
+            double s = m.b3[i];
+            for (int j = 0; j < H; j++) {
+                s += m.w3[i][j] * h2[j];
+            }
+            y[i] = s;
+        }
+        return y;
+    }
+
+    private static Model initModel(String name, Random rng) {
+        Model m = new Model();
+        m.name = name;
+        fill(m.w1, rng, Math.sqrt(1.0 / IN));
+        fill(m.w2, rng, Math.sqrt(1.0 / H));
+        fill(m.w3, rng, Math.sqrt(1.0 / H));
+        return m;
+    }
+
+    private static void fill(double[][] w, Random rng, double scale) {
+        for (double[] row : w) {
+            for (int j = 0; j < row.length; j++) {
+                row[j] = rng.nextGaussian() * scale;
+            }
+        }
+    }
+
+    /** Обучение мини-батчами SGD с моментом. Вызывается из фонового потока. */
+    private static Model train(String name, List<float[]> data, List<Integer> slack) {
+        Random rng = new Random(12345);
+        Model m = initModel(name, rng);
+        int n = data.size();
+        int batch = 64;
+        int epochs = 60;
+        double lr = 0.02;
+        double mom = 0.9;
+
+        double[][] vw1 = new double[H][IN];
+        double[] vb1 = new double[H];
+        double[][] vw2 = new double[H][H];
+        double[] vb2 = new double[H];
+        double[][] vw3 = new double[OUT][H];
+        double[] vb3 = new double[OUT];
+
+        int[] order = new int[n];
+        for (int i = 0; i < n; i++) {
+            order[i] = i;
+        }
+        double[] h1 = new double[H];
+        double[] h2 = new double[H];
+        double lastLoss = 0;
+
+        for (int ep = 0; ep < epochs; ep++) {
+            for (int i = n - 1; i > 0; i--) {
+                int j = rng.nextInt(i + 1);
+                int t = order[i];
+                order[i] = order[j];
+                order[j] = t;
+            }
+            double epochLoss = 0;
+            double curLr = lr * (1.0 - 0.9 * ep / epochs);
+            for (int start = 0; start < n; start += batch) {
+                int end = Math.min(n, start + batch);
+                double[][] g1 = new double[H][IN];
+                double[] gb1 = new double[H];
+                double[][] g2 = new double[H][H];
+                double[] gb2 = new double[H];
+                double[][] g3 = new double[OUT][H];
+                double[] gb3 = new double[OUT];
+                for (int k = start; k < end; k++) {
+                    float[] s = data.get(order[k]);
+                    double[] x = new double[IN];
+                    for (int j = 0; j < IN; j++) {
+                        x[j] = s[j];
+                    }
+                    double[] y = forward(m, x, h1, h2);
+                    double[] dy = new double[OUT];
+                    for (int o = 0; o < OUT; o++) {
+                        dy[o] = y[o] - s[IN + o];
+                        epochLoss += dy[o] * dy[o];
+                    }
+                    double[] dh2 = new double[H];
+                    for (int o = 0; o < OUT; o++) {
+                        gb3[o] += dy[o];
+                        for (int j = 0; j < H; j++) {
+                            g3[o][j] += dy[o] * h2[j];
+                            dh2[j] += m.w3[o][j] * dy[o];
+                        }
+                    }
+                    double[] dh1 = new double[H];
+                    for (int i = 0; i < H; i++) {
+                        double d = dh2[i] * (1 - h2[i] * h2[i]);
+                        gb2[i] += d;
+                        for (int j = 0; j < H; j++) {
+                            g2[i][j] += d * h1[j];
+                            dh1[j] += m.w2[i][j] * d;
+                        }
+                    }
+                    for (int i = 0; i < H; i++) {
+                        double d = dh1[i] * (1 - h1[i] * h1[i]);
+                        gb1[i] += d;
+                        for (int j = 0; j < IN; j++) {
+                            g1[i][j] += d * x[j];
+                        }
+                    }
+                }
+                double inv = 1.0 / (end - start);
+                for (int i = 0; i < H; i++) {
+                    for (int j = 0; j < IN; j++) {
+                        vw1[i][j] = mom * vw1[i][j] - curLr * g1[i][j] * inv;
+                        m.w1[i][j] += vw1[i][j];
+                    }
+                    vb1[i] = mom * vb1[i] - curLr * gb1[i] * inv;
+                    m.b1[i] += vb1[i];
+                    for (int j = 0; j < H; j++) {
+                        vw2[i][j] = mom * vw2[i][j] - curLr * g2[i][j] * inv;
+                        m.w2[i][j] += vw2[i][j];
+                    }
+                    vb2[i] = mom * vb2[i] - curLr * gb2[i] * inv;
+                    m.b2[i] += vb2[i];
+                }
+                for (int o = 0; o < OUT; o++) {
+                    for (int j = 0; j < H; j++) {
+                        vw3[o][j] = mom * vw3[o][j] - curLr * g3[o][j] * inv;
+                        m.w3[o][j] += vw3[o][j];
+                    }
+                    vb3[o] = mom * vb3[o] - curLr * gb3[o] * inv;
+                    m.b3[o] += vb3[o];
+                }
+            }
+            lastLoss = epochLoss / (n * (double) OUT);
+        }
+        m.samples = n;
+        m.loss = lastLoss;
+        m.attackSlack = new int[slack.size()];
+        for (int i = 0; i < slack.size(); i++) {
+            m.attackSlack[i] = slack.get(i);
+        }
+        return m;
+    }
+
+    // ---------------------------------------------------------------- инференс
+
+    private static double[] features(float errYaw, float errPitch, float dist, float dErrYaw, float dErrPitch,
+                                     float pDYaw, float pDPitch, boolean onGround, boolean ready, float sinceAttack) {
+        return new double[]{
+                Mth.clamp(errYaw / 45.0f, -2f, 2f),
+                Mth.clamp(errPitch / 45.0f, -2f, 2f),
+                Mth.clamp(dist / 6.0f, 0f, 1.5f),
+                Mth.clamp(dErrYaw / 10.0f, -2f, 2f),
+                Mth.clamp(dErrPitch / 10.0f, -2f, 2f),
+                Mth.clamp(pDYaw / 20.0f, -1f, 1f),
+                Mth.clamp(pDPitch / 20.0f, -1f, 1f),
+                onGround ? 1.0 : 0.0,
+                ready ? 1.0 : 0.0,
+                Mth.clamp(sinceAttack / 20.0f, 0f, 1f)
+        };
+    }
+
+    /**
+     * Один шаг наведения по модели. Возвращает новые {yaw, pitch} сервера или null, если модели нет.
+     * Результат квантуется в отсчёты мыши и ограничивается по скорости; если модель тянет в сторону от цели,
+     * используется страховочный доворот.
+     */
+    public static float[] step(Minecraft client, float curYaw, float curPitch, float aimYaw, float aimPitch,
+                               float dist, float maxDegPerTick) {
+        Model m = active;
+        if (m == null || client.player == null) {
+            return null;
+        }
+        LocalPlayer p = client.player;
+        float errYaw = Mth.wrapDegrees(aimYaw - curYaw);
+        float errPitch = aimPitch - curPitch;
+        if (!infState) {
+            prevErrYaw = errYaw;
+            prevErrPitch = errPitch;
+            infState = true;
+        }
+        double[] x = features(errYaw, errPitch, dist, errYaw - prevErrYaw, errPitch - prevErrPitch,
+                prevDYaw, prevDPitch, p.onGround(), p.getAttackStrengthScale(0.0f) >= 0.9f,
+                recTicksSinceAttack);
+        double[] y = forward(m, x, new double[H], new double[H]);
+        float dYaw = (float) Mth.clamp(y[0], -1.0, 1.0) * 20.0f;
+        float dPitch = (float) Mth.clamp(y[1], -1.0, 1.0) * 20.0f;
+
+        // страховка: не уходить от цели и не перелетать её дальше чем на 1 градус
+        dYaw = guard(dYaw, errYaw);
+        dPitch = guard(dPitch, errPitch);
+        float mag = (float) Math.hypot(dYaw, dPitch);
+        if (mag > maxDegPerTick) {
+            float k = maxDegPerTick / mag;
+            dYaw *= k;
+            dPitch *= k;
+        }
+
+        float gcd = RotationManager.getMouseGcd(client);
+        long cy = Math.round(dYaw / gcd);
+        long cp = Math.round(dPitch / gcd);
+        float outYaw = curYaw + cy * gcd;
+        float outPitch = Mth.clamp(curPitch + cp * gcd, -90.0f, 90.0f);
+
+        prevDYaw = cy * gcd;
+        prevDPitch = cp * gcd;
+        prevErrYaw = errYaw;
+        prevErrPitch = errPitch;
+        return new float[]{outYaw, outPitch};
+    }
+
+    private static float guard(float d, float err) {
+        if (Math.abs(err) > 1.5f && Math.signum(d) != Math.signum(err)) {
+            return err * 0.25f;
+        }
+        float lim = Math.abs(err) + 1.0f;
+        return Mth.clamp(d, -lim, lim);
+    }
+
+    /** Задержка удара (в тиках) из распределения, записанного у игрока. 0 если данных нет. */
+    public static int sampleAttackSlack() {
+        Model m = active;
+        if (m == null || m.attackSlack == null || m.attackSlack.length == 0) {
+            return 0;
+        }
+        return Mth.clamp(m.attackSlack[ThreadLocalRandom.current().nextInt(m.attackSlack.length)], 0, 4);
+    }
+
+    // ---------------------------------------------------------------- запись
+
+    public static String startRecording(String name) {
+        if (training) {
+            return "Идёт обучение, подожди.";
+        }
+        if (recording) {
+            return "Запись уже идёт: /train stop";
+        }
+        recName = safeName(name);
+        samples.clear();
+        slackSamples.clear();
+        recHasPrev = false;
+        recReadyTicks = 0;
+        recording = true;
+        SALog.event("NEURO", "recording started name=%s", recName);
+        return null;
+    }
+
+    /** Остановить запись и запустить обучение в фоне. */
+    public static String stopAndTrain(Minecraft client) {
+        if (!recording) {
+            return "Запись не идёт.";
+        }
+        recording = false;
+        if (samples.size() < MIN_SAMPLES) {
+            int n = samples.size();
+            samples.clear();
+            return "Мало данных: " + n + " < " + MIN_SAMPLES + ". Подерись с игроками подольше.";
+        }
+        final List<float[]> data = new ArrayList<>(samples);
+        final List<Integer> slack = new ArrayList<>(slackSamples);
+        final String name = recName;
+        samples.clear();
+        training = true;
+        Thread t = new Thread(() -> {
+            String msg;
+            try {
+                Model m = train(name, data, slack);
+                save(m);
+                active = m;
+                resetState();
+                msg = "§aМодель " + name + " обучена: " + m.samples + " сэмплов, ошибка " + String.format("%.4f", m.loss);
+                SALog.event("NEURO", "trained name=%s samples=%d loss=%.5f slack=%d", name, m.samples, m.loss, slack.size());
+            } catch (Exception e) {
+                msg = "§cОбучение не удалось: " + e;
+            }
+            training = false;
+            final String out = msg;
+            client.execute(() -> {
+                if (client.player != null) {
+                    client.player.displayClientMessage(net.minecraft.network.chat.Component.literal(out), false);
+                }
+            });
+        }, "silentaura-neuro-train");
+        t.setDaemon(true);
+        t.start();
+        return null;
+    }
+
+    /** Вызывается в начале клиентского тика. */
+    public static void onStartTick(Minecraft client) {
+        if (!recording || client.player == null || client.level == null) {
+            return;
+        }
+        LocalPlayer p = client.player;
+        float camYaw = p.getYRot();
+        float camPitch = p.getXRot();
+
+        // тайминг удара: тики между готовностью кулдауна и ударом
+        float scale = p.getAttackStrengthScale(0.0f);
+        if (scale >= 1.0f) {
+            recReadyTicks++;
+        }
+        if (recPrevScale >= 0.9f && scale < 0.2f) {
+            slackSamples.add(Math.min(recReadyTicks, 6));
+            recReadyTicks = 0;
+            recTicksSinceAttack = 0;
+        } else if (recTicksSinceAttack < 40) {
+            recTicksSinceAttack++;
+        }
+        if (scale < 1.0f) {
+            recReadyTicks = 0;
+        }
+        recPrevScale = scale;
+
+        Player target = nearest(client, 6.0);
+        if (target == null) {
+            recHasPrev = false;
+            return;
+        }
+        Vec3 eye = p.getEyePosition();
+        Vec3 aim = target.position().add(0, target.getBbHeight() * 0.65, 0);
+        double dx = aim.x - eye.x;
+        double dy = aim.y - eye.y;
+        double dz = aim.z - eye.z;
+        float aimYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float aimPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
+        float dist = (float) eye.distanceTo(aim);
+
+        if (recHasPrev) {
+            float dYaw = camYaw - recPrevCamYaw;
+            float dPitch = camPitch - recPrevCamPitch;
+            if (Math.abs(dYaw) < 60.0f && Math.abs(dPitch) < 60.0f) {
+                float errYaw = Mth.wrapDegrees(aimYaw - recPrevCamYaw);
+                float errPitch = aimPitch - recPrevCamPitch;
+                if (Math.abs(errYaw) < 90.0f && samples.size() < MAX_SAMPLES) {
+                    double[] f = features(errYaw, errPitch, dist, errYaw - recPrevErrYaw, errPitch - recPrevErrPitch,
+                            recPrevDYaw, recPrevDPitch, p.onGround(), scale >= 0.9f, recTicksSinceAttack);
+                    float[] s = new float[IN + OUT];
+                    for (int i = 0; i < IN; i++) {
+                        s[i] = (float) f[i];
+                    }
+                    s[IN] = Mth.clamp(dYaw / 20.0f, -1f, 1f);
+                    s[IN + 1] = Mth.clamp(dPitch / 20.0f, -1f, 1f);
+                    samples.add(s);
+                }
+                recPrevErrYaw = errYaw;
+                recPrevErrPitch = errPitch;
+            }
+            recPrevDYaw = dYaw;
+            recPrevDPitch = dPitch;
+        } else {
+            recPrevErrYaw = Mth.wrapDegrees(aimYaw - camYaw);
+            recPrevErrPitch = aimPitch - camPitch;
+            recPrevDYaw = 0;
+            recPrevDPitch = 0;
+        }
+        recPrevCamYaw = camYaw;
+        recPrevCamPitch = camPitch;
+        recHasPrev = true;
+
+        if (samples.size() >= MAX_SAMPLES && recording) {
+            stopAndTrain(client);
+        }
+    }
+
+    private static Player nearest(Minecraft client, double range) {
+        Player best = null;
+        double bestD = range * range;
+        for (Player o : client.level.players()) {
+            if (o == client.player || o.isSpectator() || !o.isAlive()) {
+                continue;
+            }
+            double d = o.distanceToSqr(client.player);
+            if (d < bestD) {
+                bestD = d;
+                best = o;
+            }
+        }
+        return best;
+    }
+}

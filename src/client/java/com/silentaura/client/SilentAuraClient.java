@@ -25,6 +25,7 @@ import java.util.concurrent.ThreadLocalRandom;
 public class SilentAuraClient implements ClientModInitializer {
     public static boolean prioritizeCrits = true;
     private static KeyMapping toggleKey;
+    private static KeyMapping guiKey;
 
     private static int groundedReadyTicks = 0;
     private static int humanDelayTicks = -1;
@@ -47,7 +48,16 @@ public class SilentAuraClient implements ClientModInitializer {
                 KeyMapping.Category.MISC
         ));
 
+        guiKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.silent-aura.gui",
+                InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_RIGHT_SHIFT,
+                KeyMapping.Category.MISC
+        ));
+
+        ClientTickEvents.START_CLIENT_TICK.register(NeuroRotation::onStartTick);
         ClientTickEvents.END_CLIENT_TICK.register(this::onEndTick);
+        NeuroCommands.register();
     }
 
     private static final Pattern ANTICHEAT_CHAT = Pattern.compile(
@@ -65,6 +75,11 @@ public class SilentAuraClient implements ClientModInitializer {
     }
 
     private void onEndTick(Minecraft client) {
+        while (guiKey.consumeClick()) {
+            if (client.screen == null && client.player != null) {
+                client.setScreen(new SilentAuraScreen());
+            }
+        }
         while (toggleKey.consumeClick()) {
             RotationManager.enabled = !RotationManager.enabled;
             SALog.sessionInfo(client, RotationManager.enabled ? "toggle-on" : "toggle-off");
@@ -182,6 +197,8 @@ public class SilentAuraClient implements ClientModInitializer {
             // При высоком пинге (> 85 мс) не добавляем лишний тик задержки, чтобы не терять темп
             if (PingTracker.getSmoothedPingMs() > 85.0f) {
                 humanDelayTicks = 0;
+            } else if (RotationManager.neuralMode && NeuroRotation.hasModel()) {
+                humanDelayTicks = NeuroRotation.sampleAttackSlack();
             } else {
                 humanDelayTicks = ThreadLocalRandom.current().nextInt(100) < 35 ? 1 : 0;
             }

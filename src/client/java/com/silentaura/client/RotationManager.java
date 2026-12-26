@@ -34,7 +34,7 @@ public class RotationManager {
     // Лимиты скорости поворота в градусах за тик. НЕ откалиброваны под античит, это стартовые значения.
     // Лимит в градусах не зависит от чувствительности: в отсчётах мыши он пересчитывается через реальный GCD.
     public static float calmMaxDegPerTick = 9.0f;
-    public static float flickMaxDegPerTick = 24.0f;
+    public static float flickMaxDegPerTick = 16.0f;
     public static float flickSettleDegPerTick = 14.0f;
     public static float returnMaxDegPerTick = 12.0f;
 
@@ -42,8 +42,14 @@ public class RotationManager {
     // За пределами конуса камера/тело поворачивается к цели сама.
     public static float maxHeadOffsetDeg = 45.0f;
     public static boolean bodyFollow = true;
-    public static float bodyTurnMaxDegPerTick = 14.0f;
-    public static float bodyTurnFactor = 0.40f;
+    // Режим ротации: false = классическая (исправленная), true = обучаемая нейро-ротация
+    public static boolean neuralMode = false;
+    // Предел изменения скорости поворота между тиками (градусов/тик за тик): гасит снапы
+    public static float maxAccelDegPerTick = 10.0f;
+    private static long lastYawCounts = 0;
+    private static long lastPitchCounts = 0;
+    public static float bodyTurnMaxDegPerTick = 8.0f;
+    public static float bodyTurnFactor = 0.30f;
 
     public static float calmTrackFactor = 0.30f;
     public static float flickFactor = 0.68f;
@@ -186,7 +192,7 @@ public class RotationManager {
             if (currentTarget != null) {
                 Vec3 firstAim = pickAimPoint(client, eyePos, currentTarget, curYaw, curPitch);
                 float entryAngle = firstAim != null ? getAngleFrom(curYaw, curPitch, eyePos, firstAim) : 0.0f;
-                if (entryAngle > 34.0f) {
+                if (entryAngle > 34.0f && !(neuralMode && NeuroRotation.hasModel())) {
                     startFlickBurst(entryAngle > 85.0f ? 3 : 2, entryAngle);
                 }
             }
@@ -212,6 +218,8 @@ public class RotationManager {
         if (onTargetHold && flickBurstTicks == 0) {
             pendingBodyYaw = 0.0f;
             pendingBodyPitch = 0.0f;
+            lastYawCounts = 0;
+            lastPitchCounts = 0;
             return;
         }
 
@@ -228,14 +236,15 @@ public class RotationManager {
         float[] targetAngles = calculateAngles(eyePos, aimPoint);
         float angularGap = getAngleFrom(serverYRot, serverXRot, eyePos, aimPoint);
 
-        if (flickBurstTicks == 0 && angularGap > 34.0f) {
+        if (flickBurstTicks == 0 && angularGap > 34.0f && !(neuralMode && NeuroRotation.hasModel())) {
             startFlickBurst(angularGap > 85.0f ? 3 : 2, angularGap);
         }
 
         boolean inCritWindow = !client.player.onGround()
                 && client.player.fallDistance > 0.02
                 && client.player.getAttackStrengthScale(0.5f) >= 0.88f;
-        if (flickBurstTicks == 0 && critSnapCooldown == 0 && inCritWindow && angularGap > 9.0f) {
+        if (flickBurstTicks == 0 && critSnapCooldown == 0 && inCritWindow && angularGap > 9.0f
+                && !(neuralMode && NeuroRotation.hasModel())) {
             startFlickBurst(2, angularGap);
             critSnapCooldown = 6;
         }
@@ -254,8 +263,15 @@ public class RotationManager {
         float clampedPitch = Mth.clamp(targetAngles[1], refPitch - maxHeadOffsetDeg, refPitch + maxHeadOffsetDeg);
         clampedPitch = Mth.clamp(clampedPitch, -90.0f, 90.0f);
 
-        float[] nextAngles = computeDynamicRotation(
-                client, serverYRot, serverXRot, clampedYaw, clampedPitch, true, true);
+        float[] nextAngles = null;
+        if (neuralMode && NeuroRotation.hasModel()) {
+            nextAngles = NeuroRotation.step(client, serverYRot, serverXRot, clampedYaw, clampedPitch,
+                    (float) eyePos.distanceTo(aimPoint), flickMaxDegPerTick);
+        }
+        if (nextAngles == null) {
+            nextAngles = computeDynamicRotation(
+                    client, serverYRot, serverXRot, clampedYaw, clampedPitch, true, true);
+        }
         serverYRot = nextAngles[0];
         serverXRot = nextAngles[1];
 
@@ -477,6 +493,9 @@ public class RotationManager {
     public static void hardReset(Minecraft client) {
         currentTarget = null;
         hasRotation = false;
+        lastYawCounts = 0;
+        lastPitchCounts = 0;
+        NeuroRotation.resetState();
         switchCooldownTicks = 0;
         flickBurstTicks = 0;
         critSnapCooldown = 0;
@@ -641,6 +660,13 @@ public class RotationManager {
         long yawCounts = Math.round(stepYaw / gcd);
         long pitchCounts = Math.round(stepPitch / gcd);
 
+        // Ограничение ускорения: скорость поворота не меняется резче, чем на maxAccelDegPerTick за тик
+        if (trackingTarget) {
+            long maxAcc = degToCounts(maxAccelDegPerTick, gcd);
+            yawCounts = Math.max(lastYawCounts - maxAcc, Math.min(lastYawCounts + maxAcc, yawCounts));
+            pitchCounts = Math.max(lastPitchCounts - maxAcc, Math.min(lastPitchCounts + maxAcc, pitchCounts));
+        }
+
         // Человеческий шум (только при сопровождении цели, в целых отсчётах мыши)
         if (humanNoise && trackingTarget && !isSharpFlick) {
             yawCounts += Math.round(pink(PINK_YAW, rng) * noiseYawDeg / gcd);
@@ -659,6 +685,14 @@ public class RotationManager {
         if (trackingTarget && Math.abs(yawCounts) >= 2 && pitchCounts == 0) {
             long arcCounts = isSharpFlick ? rng.nextLong(1, 3) : 1L;
             pitchCounts = rng.nextBoolean() ? arcCounts : -arcCounts;
+        }
+
+        if (trackingTarget) {
+            lastYawCounts = yawCounts;
+            lastPitchCounts = pitchCounts;
+        } else {
+            lastYawCounts = 0;
+            lastPitchCounts = 0;
         }
 
         float nextYaw = currentYaw + yawCounts * gcd;

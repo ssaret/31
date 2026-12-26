@@ -1,0 +1,100 @@
+package com.silentaura.client;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+import java.util.List;
+
+/** Экран выбора ротации и управления нейро-моделями. Открывается клавишей Right Shift. */
+public class SilentAuraScreen extends Screen {
+    private EditBox nameBox;
+
+    public SilentAuraScreen() {
+        super(Component.literal("Silent Aura"));
+    }
+
+    @Override
+    protected void init() {
+        int cx = this.width / 2;
+        int y = 36;
+
+        addRenderableWidget(Button.builder(Component.literal(
+                        (!RotationManager.neuralMode ? "[Классика] " : "Классика"))
+                , b -> {
+                    RotationManager.neuralMode = false;
+                    rebuildWidgets();
+                }).bounds(cx - 154, y, 150, 20).build());
+        addRenderableWidget(Button.builder(Component.literal(
+                        (RotationManager.neuralMode ? "[Нейро] " : "Нейро"))
+                , b -> {
+                    if (NeuroRotation.hasModel()) {
+                        RotationManager.neuralMode = true;
+                    }
+                    rebuildWidgets();
+                }).bounds(cx + 4, y, 150, 20).build());
+
+        y += 40;
+        nameBox = new EditBox(this.font, cx - 154, y, 150, 20, Component.literal("имя"));
+        nameBox.setMaxLength(24);
+        nameBox.setValue("my");
+        addRenderableWidget(nameBox);
+        addRenderableWidget(Button.builder(Component.literal(
+                        NeuroRotation.isRecording() ? "Стоп и обучить" : "Запись"),
+                b -> {
+                    if (NeuroRotation.isRecording()) {
+                        NeuroRotation.stopAndTrain(this.minecraft);
+                    } else {
+                        String name = nameBox.getValue().isBlank() ? "my" : nameBox.getValue().trim();
+                        NeuroRotation.startRecording(name);
+                    }
+                    rebuildWidgets();
+                }).bounds(cx + 4, y, 150, 20).build());
+
+        y += 30;
+        List<String> models = NeuroRotation.listModels();
+        int shown = Math.min(models.size(), 6);
+        for (int i = 0; i < shown; i++) {
+            final String n = models.get(i);
+            boolean act = n.equals(NeuroRotation.activeName());
+            addRenderableWidget(Button.builder(Component.literal((act ? "* " : "") + n),
+                    b -> {
+                        NeuroRotation.load(n);
+                        rebuildWidgets();
+                    }).bounds(cx - 154, y, 220, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Удалить"),
+                    b -> {
+                        NeuroRotation.delete(n);
+                        if (!NeuroRotation.hasModel()) {
+                            RotationManager.neuralMode = false;
+                        }
+                        rebuildWidgets();
+                    }).bounds(cx + 70, y, 84, 20).build());
+            y += 24;
+        }
+
+        addRenderableWidget(Button.builder(Component.literal("Закрыть"), b -> onClose())
+                .bounds(cx - 50, this.height - 30, 100, 20).build());
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
+        super.render(g, mouseX, mouseY, partial);
+        g.drawCenteredString(this.font, this.title, this.width / 2, 14, 0xFFFFFFFF);
+        String status = RotationManager.neuralMode
+                ? "Режим: нейро (" + NeuroRotation.activeName() + ")"
+                : "Режим: классика";
+        g.drawCenteredString(this.font, Component.literal(status), this.width / 2, 24, 0xFFAAAAAA);
+        String rec = NeuroRotation.isRecording()
+                ? "Идёт запись: " + NeuroRotation.recordedSamples() + " сэмплов"
+                : (NeuroRotation.isTraining() ? "Идёт обучение..." : "Модели лежат в silentaura-logs/neuro");
+        g.drawCenteredString(this.font, Component.literal(rec), this.width / 2, 96, 0xFF88CC88);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}
