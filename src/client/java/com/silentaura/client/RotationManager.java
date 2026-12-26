@@ -116,6 +116,20 @@ public class RotationManager {
     private static float fakeYaw = 0.0f;
     private static float fakePitch = 0.0f;
 
+    /** Своя копия/клон/NPC на своей позиции (в логах цель с dist=0.000) — не цель. */
+    private static boolean isSelfLike(Minecraft client, Player t) {
+        Player me = client.player;
+        if (t == me) {
+            return true;
+        }
+        if (t.getUUID().equals(me.getUUID()) || t.getName().getString().equals(me.getName().getString())) {
+            return true;
+        }
+        double dx = t.getX() - me.getX();
+        double dz = t.getZ() - me.getZ();
+        return dx * dx + dz * dz < 0.35 * 0.35 && Math.abs(t.getY() - me.getY()) < 1.0;
+    }
+
     private static Vec3 fallbackAim(Player t) {
         return new Vec3(t.getX(), t.getY() + t.getBbHeight() * 0.7, t.getZ());
     }
@@ -256,7 +270,7 @@ public class RotationManager {
 
         // Если текущая ротация уже даёт попадание по цели, поворот не нужен: так нет вращения вокруг цели вплотную
         // и нет лишних пакетов поворота.
-        if (zoneCycling) {
+        if (zoneCycling && client.player.getAttackStrengthScale(0.5f) < 0.9f) {
             advanceZone();
         }
         updateFake(client);
@@ -355,7 +369,7 @@ public class RotationManager {
 
     /** Цель остаётся, пока жива и в trackRange; видимость не обязательна. */
     private static boolean isTrackable(Minecraft client, Player target, Vec3 eyePos) {
-        if (target == null || target == client.player || !target.isAlive() || target.isSpectator()) {
+        if (target == null || isSelfLike(client, target) || !target.isAlive() || target.isSpectator()) {
             return false;
         }
         if (FriendManager.isFriend(target.getName().getString())) {
@@ -387,7 +401,7 @@ public class RotationManager {
     }
 
     private static boolean isValidTarget(Minecraft client, Player target, Vec3 eyePos, float yaw, float pitch, float range) {
-        if (target == null || target == client.player) {
+        if (target == null || isSelfLike(client, target)) {
             return false;
         }
         if (!target.isAlive() || target.isSpectator()) {
