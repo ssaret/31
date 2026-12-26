@@ -23,25 +23,9 @@ public final class NeuroCommands {
                     .then(ClientCommandManager.literal("neu")
                             .then(ClientCommandManager.argument("name", StringArgumentType.word())
                                     .executes(ctx -> {
-                                        String err = NeuroRotation.startRecording(StringArgumentType.getString(ctx, "name"));
-                                        say(err != null ? "§c" + err
-                                                : "§aЗапись пошла. Дерись с игроками как обычно, затем /train stop");
-                                        return 1;
-                                    })))
-                    .then(ClientCommandManager.literal("neu2")
-                            .then(ClientCommandManager.argument("name", StringArgumentType.word())
-                                    .executes(ctx -> {
                                         String err = NeuroRotation.startRecording(StringArgumentType.getString(ctx, "name"), true);
                                         say(err != null ? "§c" + err
-                                                : "§aЗапись для GRU. Лучше 20+ минут дуэлей, затем /train stop");
-                                        return 1;
-                                    })))
-                    .then(ClientCommandManager.literal("neu3")
-                            .then(ClientCommandManager.argument("name", StringArgumentType.word())
-                                    .executes(ctx -> {
-                                        String err = NeuroRotation.startRecording(StringArgumentType.getString(ctx, "name"), 2);
-                                        say(err != null ? "§c" + err
-                                                : "§aЗапись паттернов прицела. Целься сам, затем /train stop");
+                                                : "§aЗапись (GRU). Лучше 20+ минут дуэлей, затем /train stop");
                                         return 1;
                                     })))
                     .then(ClientCommandManager.literal("stop")
