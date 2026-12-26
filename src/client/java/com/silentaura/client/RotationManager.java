@@ -769,6 +769,11 @@ public class RotationManager {
         return out * 0.11f;
     }
 
+    /** Классический шаг с лимитами скорости/ускорения и сеткой мыши (используется neu3). */
+    public static float[] classicStep(Minecraft client, float curYaw, float curPitch, float tgtYaw, float tgtPitch) {
+        return computeDynamicRotation(client, curYaw, curPitch, tgtYaw, tgtPitch, true, true);
+    }
+
     private static int degToCounts(float degrees, float gcd) {
         return Math.max(1, Math.round(degrees / gcd));
     }

@@ -57,6 +57,9 @@ public final class NeuroRotation {
 
     private static Model active = null;
     private static NeuroGru.Model gru = null;
+    private static NeuroPatterns.Model pat = null;
+    private static int recKind = 0; // 0 = MLP, 1 = GRU, 2 = паттерны (neu3)
+    private static float recPrevTargetX, recPrevTargetZ;
     private static boolean recGru = false;
     private static final List<Integer> episodeStarts = new ArrayList<>();
     private static boolean newEpisode = true;
@@ -120,6 +123,7 @@ public final class NeuroRotation {
             }
             gru = m;
             active = null;
+            pat = null;
             NeuroGru.resetState();
             resetState();
             SALog.event("NEURO", "loaded GRU model=%s samples=%d loss=%.5f", m.name, m.samples, m.loss);
@@ -129,7 +133,29 @@ public final class NeuroRotation {
         }
     }
 
+    private static boolean loadPat(String base) {
+        Path p = dir().resolve(safeName(base) + ".pat.json");
+        try (Reader r = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+            NeuroPatterns.Model m = GSON.fromJson(r, NeuroPatterns.Model.class);
+            if (m == null || m.n <= 0 || m.offYaw == null || m.offYaw.length < m.n) {
+                return false;
+            }
+            pat = m;
+            gru = null;
+            active = null;
+            NeuroPatterns.resetState();
+            resetState();
+            SALog.event("NEURO", "loaded PAT model=%s patterns=%d", m.name, m.n);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static boolean load(String name) {
+        if (name.endsWith(".pat")) {
+            return loadPat(name.substring(0, name.length() - 4));
+        }
         if (name.endsWith(".gru")) {
             return loadGru(name.substring(0, name.length() - 4));
         }
@@ -145,6 +171,7 @@ public final class NeuroRotation {
             }
             active = m;
             gru = null;
+            pat = null;
             resetState();
             SALog.event("NEURO", "loaded model=%s samples=%d loss=%.5f", m.name, m.samples, m.loss);
             return true;
@@ -155,6 +182,14 @@ public final class NeuroRotation {
 
     public static boolean delete(String name) {
         try {
+            if (name.endsWith(".pat")) {
+                String b = name.substring(0, name.length() - 4);
+                boolean ok = Files.deleteIfExists(dir().resolve(safeName(b) + ".pat.json"));
+                if (ok && pat != null && safeName(b).equals(safeName(pat.name))) {
+                    pat = null;
+                }
+                return ok;
+            }
             if (name.endsWith(".gru")) {
                 String b = name.substring(0, name.length() - 4);
                 boolean ok = Files.deleteIfExists(dir().resolve(safeName(b) + ".gru.json"));
@@ -180,10 +215,13 @@ public final class NeuroRotation {
     }
 
     public static boolean hasModel() {
-        return active != null || gru != null;
+        return active != null || gru != null || pat != null;
     }
 
     public static String activeName() {
+        if (pat != null) {
+            return pat.name + " [PAT]";
+        }
         if (gru != null) {
             return gru.name + " [GRU]";
         }
@@ -199,11 +237,12 @@ public final class NeuroRotation {
     }
 
     public static int recordedSamples() {
-        return samples.size();
+        return recKind == 2 ? NeuroPatterns.recorded() : samples.size();
     }
 
     public static void resetState() {
         NeuroGru.resetState();
+        NeuroPatterns.resetState();
         infState = false;
         java.util.Arrays.fill(infHist, 0f);
     }
@@ -477,6 +516,16 @@ public final class NeuroRotation {
                                float dist, float maxDegPerTick) {
         Model m = active;
         NeuroGru.Model g = gru;
+        NeuroPatterns.Model pm = pat;
+        if (pm != null && client.player != null) {
+            Player tg = RotationManager.getTarget();
+            float spd = tg == null ? 0.0f
+                    : (float) Math.hypot(tg.getX() - tg.xo, tg.getZ() - tg.zo);
+            float[] off = NeuroPatterns.offset(pm, dist, spd, !client.player.onGround(), 2.5f, 2.0f);
+            // оффсет задаёт, на сколько камера игрока обычно смещена от идеальной точки
+            return RotationManager.classicStep(client, curYaw, curPitch,
+                    aimYaw + off[0], Mth.clamp(aimPitch + off[1], -90.0f, 90.0f));
+        }
         if ((m == null && g == null) || client.player == null) {
             return null;
         }
@@ -561,7 +610,8 @@ public final class NeuroRotation {
 
     /** Задержка удара (в тиках) из распределения, записанного у игрока. 0 если данных нет. */
     public static int sampleAttackSlack() {
-        int[] sl = gru != null ? gru.attackSlack : (active != null ? active.attackSlack : null);
+        int[] sl = pat != null ? pat.attackSlack
+                : (gru != null ? gru.attackSlack : (active != null ? active.attackSlack : null));
         if (sl == null || sl.length == 0) {
             return 0;
         }
@@ -575,6 +625,13 @@ public final class NeuroRotation {
     }
 
     public static String startRecording(String name, boolean gruMode) {
+        return startRecording(name, gruMode ? 1 : 0);
+    }
+
+    public static String startRecording(String name, int kind) {
+        boolean gruMode = kind == 1;
+        recKind = kind;
+        NeuroPatterns.clearRecording();
         if (training) {
             return "Идёт обучение, подожди.";
         }
@@ -624,6 +681,33 @@ public final class NeuroRotation {
             return "Запись не идёт.";
         }
         recording = false;
+        if (recKind == 2) {
+            if (NeuroPatterns.recorded() < 300) {
+                int n = NeuroPatterns.recorded();
+                NeuroPatterns.clearRecording();
+                return "Мало данных: " + n + " < 300. Подерись с игроками подольше.";
+            }
+            NeuroPatterns.Model pb = null;
+            Path ex = dir().resolve(recName + ".pat.json");
+            if (Files.exists(ex)) {
+                try (Reader r = Files.newBufferedReader(ex, StandardCharsets.UTF_8)) {
+                    pb = GSON.fromJson(r, NeuroPatterns.Model.class);
+                } catch (Exception ignored) {
+                }
+            }
+            NeuroPatterns.Model pm = NeuroPatterns.build(recName, new ArrayList<>(slackSamples), pb);
+            try (Writer w = Files.newBufferedWriter(dir().resolve(recName + ".pat.json"), StandardCharsets.UTF_8)) {
+                GSON.toJson(pm, w);
+            } catch (IOException e) {
+                return "Не удалось сохранить: " + e;
+            }
+            pat = pm;
+            gru = null;
+            active = null;
+            resetState();
+            SALog.event("NEURO", "saved PAT name=%s patterns=%d", recName, pm.n);
+            return "OK:Паттерны " + recName + " сохранены: " + pm.n + ", сессий " + pm.sessions;
+        }
         if (samples.size() < (recGru ? 1500 : MIN_SAMPLES)) {
             int n = samples.size();
             samples.clear();
@@ -722,6 +806,13 @@ public final class NeuroRotation {
         float aimYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
         float aimPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
         float dist = (float) eye.distanceTo(aim);
+
+        if (recKind == 2) {
+            float spd = (float) Math.hypot(target.getX() - target.xo, target.getZ() - target.zo);
+            NeuroPatterns.capture(Mth.wrapDegrees(camYaw - aimYaw), camPitch - aimPitch, dist, spd, !p.onGround());
+            recHasPrev = true;
+            return;
+        }
 
         if (recHasPrev) {
             float dYaw = camYaw - recPrevCamYaw;

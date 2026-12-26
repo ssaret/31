@@ -36,10 +36,22 @@ public final class NeuroCommands {
                                                 : "§aЗапись для GRU. Лучше 20+ минут дуэлей, затем /train stop");
                                         return 1;
                                     })))
+                    .then(ClientCommandManager.literal("neu3")
+                            .then(ClientCommandManager.argument("name", StringArgumentType.word())
+                                    .executes(ctx -> {
+                                        String err = NeuroRotation.startRecording(StringArgumentType.getString(ctx, "name"), 2);
+                                        say(err != null ? "§c" + err
+                                                : "§aЗапись паттернов прицела. Целься сам, затем /train stop");
+                                        return 1;
+                                    })))
                     .then(ClientCommandManager.literal("stop")
                             .executes(ctx -> {
                                 String err = NeuroRotation.stopAndTrain(Minecraft.getInstance());
-                                say(err != null ? "§c" + err : "§eОбучение запущено в фоне...");
+                                if (err != null && err.startsWith("OK:")) {
+                                    say("§a" + err.substring(3));
+                                } else {
+                                    say(err != null ? "§c" + err : "§eОбучение запущено в фоне...");
+                                }
                                 return 1;
                             })));
 
