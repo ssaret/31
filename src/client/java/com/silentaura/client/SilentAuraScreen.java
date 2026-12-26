@@ -104,6 +104,14 @@ public class SilentAuraScreen extends Screen {
                     rebuildWidgets();
                 }).bounds(cx + 4, y, 150, 20).build());
 
+        y += 24;
+        addRenderableWidget(Button.builder(Component.literal(
+                        "Зоны прицела: " + (RotationManager.zoneCycling ? "голова/плечо/торс" : "выкл")),
+                b -> {
+                    RotationManager.zoneCycling = !RotationManager.zoneCycling;
+                    rebuildWidgets();
+                }).bounds(cx - 154, y, 308, 20).build());
+
         addRenderableWidget(Button.builder(Component.literal("Закрыть"), b -> onClose())
                 .bounds(cx - 50, this.height - 30, 100, 20).build());
     }

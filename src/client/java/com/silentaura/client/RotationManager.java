@@ -60,6 +60,38 @@ public class RotationManager {
 
     private static boolean onTargetHold = false;
 
+    // Зоны прицела: голова -> плечо -> торс, смена каждые 2-3 тика с случайными прыжками (в т.ч. голова -> торс)
+    public static boolean zoneCycling = true;
+    private static final double[] ZONE_Y = {0.92, 0.78, 0.55};
+    private static int zone = 0;
+    private static int zoneTicksLeft = 0;
+    private static double zoneJitter = 0.0;
+
+    private static void advanceZone() {
+        if (zoneTicksLeft > 0) {
+            zoneTicksLeft--;
+            return;
+        }
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+        int r = rng.nextInt(100);
+        switch (zone) {
+            case 0 -> zone = r < 65 ? 1 : 2;
+            case 1 -> zone = r < 60 ? 2 : 0;
+            default -> zone = r < 55 ? 0 : 1;
+        }
+        zoneTicksLeft = rng.nextInt(100) < 70 ? 1 : 2; // держим 2 (иногда 3) тика, счётчик считает остаток
+        zoneJitter = (rng.nextDouble() - 0.5) * 0.06;
+        SALog.event("ZONE", "aim zone=%s hold=%d", zone == 0 ? "head" : zone == 1 ? "shoulder" : "torso", zoneTicksLeft + 1);
+    }
+
+    private static boolean zoneClose(Minecraft client, Vec3 eyePos) {
+        if (!zoneCycling || currentTarget == null) {
+            return true;
+        }
+        Vec3 ap = pickAimPoint(client, eyePos, currentTarget, serverYRot, serverXRot);
+        return ap != null && getAngleFrom(serverYRot, serverXRot, eyePos, ap) < 3.0f;
+    }
+
     private static Player currentTarget = null;
     private static float serverYRot;
     private static float serverXRot;
@@ -213,8 +245,12 @@ public class RotationManager {
 
         // Если текущая ротация уже даёт попадание по цели, поворот не нужен: так нет вращения вокруг цели вплотную
         // и нет лишних пакетов поворота.
+        if (zoneCycling) {
+            advanceZone();
+        }
         onTargetHold = isOnTarget(client, eyePos, serverYRot, serverXRot, currentTarget)
-                && withinCone(client, serverYRot, serverXRot);
+                && withinCone(client, serverYRot, serverXRot)
+                && zoneClose(client, eyePos);
         if (onTargetHold && flickBurstTicks == 0) {
             pendingBodyYaw = 0.0f;
             pendingBodyPitch = 0.0f;
@@ -340,7 +376,9 @@ public class RotationManager {
         double maxZ = box.maxZ - AIM_INSET;
         double[] xs = {minX, (minX + maxX) * 0.5, maxX};
         double[] zs = {minZ, (minZ + maxZ) * 0.5, maxZ};
-        double[] yFractions = {0.32, 0.55, 0.75, 0.90};
+        double[] yFractions = (zoneCycling && target == currentTarget)
+                ? new double[]{Mth.clamp(ZONE_Y[zone] + zoneJitter, 0.35, 0.95)}
+                : new double[]{0.32, 0.55, 0.75, 0.90};
 
         List<Vec3> candidates = new ArrayList<>(xs.length * zs.length * yFractions.length);
         for (double fy : yFractions) {
@@ -363,6 +401,16 @@ public class RotationManager {
             }
             if (eyePos.distanceTo(point) <= trackRange + 0.25 && hasLineOfSight(client, eyePos, point)) {
                 return point;
+            }
+        }
+        if (yFractions.length == 1) {
+            // зона не видна (стена/угол): обычный выбор по всему хитбоксу
+            boolean saved = zoneCycling;
+            zoneCycling = false;
+            try {
+                return pickAimPoint(client, eyePos, target, yaw, pitch);
+            } finally {
+                zoneCycling = saved;
             }
         }
         return null;
