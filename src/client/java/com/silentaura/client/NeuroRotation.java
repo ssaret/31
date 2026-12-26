@@ -28,7 +28,7 @@ import java.util.stream.Stream;
  * Файлы моделей лежат рядом с логами: &lt;папка игры&gt;/silentaura-logs/neuro/&lt;имя&gt;.json
  */
 public final class NeuroRotation {
-    public static final int IN = 10;
+    public static final int IN = 14;
     public static final int H = 24;
     public static final int OUT = 2;
     private static final int MAX_SAMPLES = 40000;
@@ -48,12 +48,18 @@ public final class NeuroRotation {
         public double[] b3 = new double[OUT];
         /** Сколько тиков игрок ждал после готовности кулдауна перед ударом (эмпирическое распределение). */
         public int[] attackSlack = new int[0];
+        /** Профиль движений игрока: 95-й перцентиль скорости и ускорения (град/тик), доля смен направления. */
+        public double speedP95;
+        public double accelP95;
+        public double dirChangeRate;
+        public int sessions = 1;
     }
 
     private static Model active = null;
 
     // состояние инференса
-    private static float prevErrYaw, prevErrPitch, prevDYaw, prevDPitch;
+    private static float prevErrYaw, prevErrPitch;
+    private static final float[] infHist = new float[6];
     private static boolean infState = false;
 
     // состояние записи
@@ -62,7 +68,9 @@ public final class NeuroRotation {
     private static final List<float[]> samples = new ArrayList<>();
     private static final List<Integer> slackSamples = new ArrayList<>();
     private static boolean recHasPrev = false;
-    private static float recPrevCamYaw, recPrevCamPitch, recPrevErrYaw, recPrevErrPitch, recPrevDYaw, recPrevDPitch;
+    private static float recPrevCamYaw, recPrevCamPitch, recPrevErrYaw, recPrevErrPitch;
+    private static final float[] recHist = new float[6];
+    private static Model recBase = null;
     private static int recReadyTicks = 0;
     private static float recPrevScale = 1.0f;
     private static int recTicksSinceAttack = 40;
@@ -102,7 +110,7 @@ public final class NeuroRotation {
         Path p = dir().resolve(safeName(name) + ".json");
         try (Reader r = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
             Model m = GSON.fromJson(r, Model.class);
-            if (m == null || m.w1 == null || m.w1.length != H) {
+            if (m == null || m.w1 == null || m.w1.length != H || m.w1[0].length != IN) {
                 return false;
             }
             active = m;
@@ -154,8 +162,7 @@ public final class NeuroRotation {
 
     public static void resetState() {
         infState = false;
-        prevDYaw = 0;
-        prevDPitch = 0;
+        java.util.Arrays.fill(infHist, 0f);
     }
 
     // ---------------------------------------------------------------- нейросеть
@@ -204,13 +211,24 @@ public final class NeuroRotation {
     }
 
     /** Обучение мини-батчами SGD с моментом. Вызывается из фонового потока. */
-    private static Model train(String name, List<float[]> data, List<Integer> slack) {
+    private static Model train(String name, List<float[]> data, List<Integer> slack, Model base) {
         Random rng = new Random(12345);
         Model m = initModel(name, rng);
         int n = data.size();
         int batch = 64;
         int epochs = 60;
         double lr = 0.02;
+        if (base != null && base.w1.length == H && base.w1[0].length == IN) {
+            // дообучение: стартуем с весов прошлой модели, мягкий learning rate
+            m.w1 = copy(base.w1);
+            m.b1 = base.b1.clone();
+            m.w2 = copy(base.w2);
+            m.b2 = base.b2.clone();
+            m.w3 = copy(base.w3);
+            m.b3 = base.b3.clone();
+            epochs = 30;
+            lr = 0.006;
+        }
         double mom = 0.9;
 
         double[][] vw1 = new double[H][IN];
@@ -308,19 +326,76 @@ public final class NeuroRotation {
             }
             lastLoss = epochLoss / (n * (double) OUT);
         }
-        m.samples = n;
+        m.samples = n + (base != null ? base.samples : 0);
         m.loss = lastLoss;
-        m.attackSlack = new int[slack.size()];
-        for (int i = 0; i < slack.size(); i++) {
-            m.attackSlack[i] = slack.get(i);
+        List<Integer> allSlack = new ArrayList<>(slack);
+        if (base != null && base.attackSlack != null) {
+            for (int v : base.attackSlack) {
+                allSlack.add(v);
+            }
         }
+        m.attackSlack = new int[allSlack.size()];
+        for (int i = 0; i < allSlack.size(); i++) {
+            m.attackSlack[i] = allSlack.get(i);
+        }
+        m.sessions = (base != null ? base.sessions : 0) + 1;
+        profile(m, data);
         return m;
+    }
+
+    private static double[][] copy(double[][] a) {
+        double[][] r = new double[a.length][];
+        for (int i = 0; i < a.length; i++) {
+            r[i] = a[i].clone();
+        }
+        return r;
+    }
+
+    /** Профиль движений: перцентили скорости и ускорения и доля смен направления (по последовательным сэмплам). */
+    private static void profile(Model m, List<float[]> data) {
+        int n = data.size();
+        if (n < 10) {
+            return;
+        }
+        double[] speed = new double[n];
+        double[] acc = new double[n];
+        int changes = 0;
+        for (int i = 0; i < n; i++) {
+            float[] s = data.get(i);
+            speed[i] = Math.hypot(s[IN] * 20.0, s[IN + 1] * 20.0);
+            if (i > 0) {
+                float[] q = data.get(i - 1);
+                acc[i] = Math.hypot((s[IN] - q[IN]) * 20.0, (s[IN + 1] - q[IN + 1]) * 20.0);
+                if (s[IN] * q[IN] < 0 && Math.abs(s[IN]) > 0.01 && Math.abs(q[IN]) > 0.01) {
+                    changes++;
+                }
+            }
+        }
+        double[] sp = speed.clone();
+        double[] ac = acc.clone();
+        java.util.Arrays.sort(sp);
+        java.util.Arrays.sort(ac);
+        int k = (int) Math.min(n - 1, Math.floor(n * 0.95));
+        double newSpeed = sp[k];
+        double newAcc = ac[k];
+        double newRate = changes / (double) n;
+        // при дообучении сглаживаем со старым профилем
+        if (m.speedP95 > 0) {
+            newSpeed = 0.5 * (newSpeed + m.speedP95);
+            newAcc = 0.5 * (newAcc + m.accelP95);
+            newRate = 0.5 * (newRate + m.dirChangeRate);
+        }
+        m.speedP95 = newSpeed;
+        m.accelP95 = newAcc;
+        m.dirChangeRate = newRate;
     }
 
     // ---------------------------------------------------------------- инференс
 
     private static double[] features(float errYaw, float errPitch, float dist, float dErrYaw, float dErrPitch,
-                                     float pDYaw, float pDPitch, boolean onGround, boolean ready, float sinceAttack) {
+                                     float[] h, boolean onGround, boolean ready, float sinceAttack) {
+        float pDYaw = h[0];
+        float pDPitch = h[1];
         return new double[]{
                 Mth.clamp(errYaw / 45.0f, -2f, 2f),
                 Mth.clamp(errPitch / 45.0f, -2f, 2f),
@@ -331,7 +406,12 @@ public final class NeuroRotation {
                 Mth.clamp(pDPitch / 20.0f, -1f, 1f),
                 onGround ? 1.0 : 0.0,
                 ready ? 1.0 : 0.0,
-                Mth.clamp(sinceAttack / 20.0f, 0f, 1f)
+                Mth.clamp(sinceAttack / 20.0f, 0f, 1f),
+                // окно истории: поворот 2 и 3 тика назад (последовательность движений)
+                Mth.clamp(h[2] / 20.0f, -1f, 1f),
+                Mth.clamp(h[3] / 20.0f, -1f, 1f),
+                Mth.clamp(h[4] / 20.0f, -1f, 1f),
+                Mth.clamp(h[5] / 20.0f, -1f, 1f)
         };
     }
 
@@ -355,7 +435,7 @@ public final class NeuroRotation {
             infState = true;
         }
         double[] x = features(errYaw, errPitch, dist, errYaw - prevErrYaw, errPitch - prevErrPitch,
-                prevDYaw, prevDPitch, p.onGround(), p.getAttackStrengthScale(0.0f) >= 0.9f,
+                infHist, p.onGround(), p.getAttackStrengthScale(0.0f) >= 0.9f,
                 recTicksSinceAttack);
         double[] y = forward(m, x, new double[H], new double[H]);
         float dYaw = (float) Mth.clamp(y[0], -1.0, 1.0) * 20.0f;
@@ -364,7 +444,19 @@ public final class NeuroRotation {
         // страховка: не уходить от цели и не перелетать её дальше чем на 1 градус
         dYaw = guard(dYaw, errYaw);
         dPitch = guard(dPitch, errPitch);
+
+        // профиль игрока: не быстрее и не резче, чем он сам двигается
+        float speedCap = maxDegPerTick;
+        if (m.speedP95 > 1.0) {
+            speedCap = Math.min(speedCap, (float) (m.speedP95 * 1.15));
+        }
+        if (m.accelP95 > 0.5) {
+            float lim = (float) (m.accelP95 * 1.2);
+            dYaw = Mth.clamp(dYaw, infHist[0] - lim, infHist[0] + lim);
+            dPitch = Mth.clamp(dPitch, infHist[1] - lim, infHist[1] + lim);
+        }
         float mag = (float) Math.hypot(dYaw, dPitch);
+        maxDegPerTick = speedCap;
         if (mag > maxDegPerTick) {
             float k = maxDegPerTick / mag;
             dYaw *= k;
@@ -377,8 +469,11 @@ public final class NeuroRotation {
         float outYaw = curYaw + cy * gcd;
         float outPitch = Mth.clamp(curPitch + cp * gcd, -90.0f, 90.0f);
 
-        prevDYaw = cy * gcd;
-        prevDPitch = cp * gcd;
+        for (int i = 5; i >= 2; i--) {
+            infHist[i] = infHist[i - 2];
+        }
+        infHist[0] = cy * gcd;
+        infHist[1] = cp * gcd;
         prevErrYaw = errYaw;
         prevErrPitch = errPitch;
         return new float[]{outYaw, outPitch};
@@ -411,6 +506,17 @@ public final class NeuroRotation {
             return "Запись уже идёт: /train stop";
         }
         recName = safeName(name);
+        recBase = null;
+        Path existing = dir().resolve(recName + ".json");
+        if (Files.exists(existing)) {
+            try (Reader r = Files.newBufferedReader(existing, StandardCharsets.UTF_8)) {
+                Model b = GSON.fromJson(r, Model.class);
+                if (b != null && b.w1 != null && b.w1.length == H && b.w1[0].length == IN) {
+                    recBase = b;
+                }
+            } catch (Exception ignored) {
+            }
+        }
         samples.clear();
         slackSamples.clear();
         recHasPrev = false;
@@ -434,16 +540,19 @@ public final class NeuroRotation {
         final List<float[]> data = new ArrayList<>(samples);
         final List<Integer> slack = new ArrayList<>(slackSamples);
         final String name = recName;
+        final Model base = recBase;
         samples.clear();
         training = true;
         Thread t = new Thread(() -> {
             String msg;
             try {
-                Model m = train(name, data, slack);
+                Model m = train(name, data, slack, base);
                 save(m);
                 active = m;
                 resetState();
-                msg = "§aМодель " + name + " обучена: " + m.samples + " сэмплов, ошибка " + String.format("%.4f", m.loss);
+                msg = "§aМодель " + name + (base != null ? " дообучена" : " обучена") + ": " + m.samples
+                        + " сэмплов, сессий " + m.sessions + ", ошибка " + String.format("%.4f", m.loss)
+                        + String.format(" | скорость p95 %.1f°, ускорение p95 %.1f°", m.speedP95, m.accelP95);
                 SALog.event("NEURO", "trained name=%s samples=%d loss=%.5f slack=%d", name, m.samples, m.loss, slack.size());
             } catch (Exception e) {
                 msg = "§cОбучение не удалось: " + e;
@@ -509,7 +618,7 @@ public final class NeuroRotation {
                 float errPitch = aimPitch - recPrevCamPitch;
                 if (Math.abs(errYaw) < 90.0f && samples.size() < MAX_SAMPLES) {
                     double[] f = features(errYaw, errPitch, dist, errYaw - recPrevErrYaw, errPitch - recPrevErrPitch,
-                            recPrevDYaw, recPrevDPitch, p.onGround(), scale >= 0.9f, recTicksSinceAttack);
+                            recHist, p.onGround(), scale >= 0.9f, recTicksSinceAttack);
                     float[] s = new float[IN + OUT];
                     for (int i = 0; i < IN; i++) {
                         s[i] = (float) f[i];
@@ -521,13 +630,15 @@ public final class NeuroRotation {
                 recPrevErrYaw = errYaw;
                 recPrevErrPitch = errPitch;
             }
-            recPrevDYaw = dYaw;
-            recPrevDPitch = dPitch;
+            for (int i = 5; i >= 2; i--) {
+                recHist[i] = recHist[i - 2];
+            }
+            recHist[0] = dYaw;
+            recHist[1] = dPitch;
         } else {
             recPrevErrYaw = Mth.wrapDegrees(aimYaw - camYaw);
             recPrevErrPitch = aimPitch - camPitch;
-            recPrevDYaw = 0;
-            recPrevDPitch = 0;
+            java.util.Arrays.fill(recHist, 0f);
         }
         recPrevCamYaw = camYaw;
         recPrevCamPitch = camPitch;
