@@ -53,6 +53,16 @@ public class SilentAuraScreen extends Screen {
                     rebuildWidgets();
                 }).bounds(cx + 4, y, 150, 20).build());
 
+        y += 24;
+        addRenderableWidget(Button.builder(Component.literal(
+                        NeuroRotation.isRecording() ? "Запись идёт (/train stop)" : "Запись GRU (neu2)"),
+                b -> {
+                    if (!NeuroRotation.isRecording()) {
+                        String name = nameBox.getValue().isBlank() ? "my" : nameBox.getValue().trim();
+                        NeuroRotation.startRecording(name, true);
+                    }
+                    rebuildWidgets();
+                }).bounds(cx + 4, y, 150, 20).build());
         y += 30;
         List<String> models = NeuroRotation.listModels();
         int shown = Math.min(models.size(), 6);

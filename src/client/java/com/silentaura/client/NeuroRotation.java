@@ -56,6 +56,11 @@ public final class NeuroRotation {
     }
 
     private static Model active = null;
+    private static NeuroGru.Model gru = null;
+    private static boolean recGru = false;
+    private static final List<Integer> episodeStarts = new ArrayList<>();
+    private static boolean newEpisode = true;
+    private static NeuroGru.Model recGruBase = null;
 
     // состояние инференса
     private static float prevErrYaw, prevErrPitch;
@@ -106,7 +111,32 @@ public final class NeuroRotation {
         return out;
     }
 
+    private static boolean loadGru(String base) {
+        Path p = dir().resolve(safeName(base) + ".gru.json");
+        try (Reader r = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+            NeuroGru.Model m = GSON.fromJson(r, NeuroGru.Model.class);
+            if (m == null || m.p == null || m.p.length != NeuroGru.NP) {
+                return false;
+            }
+            gru = m;
+            active = null;
+            NeuroGru.resetState();
+            resetState();
+            SALog.event("NEURO", "loaded GRU model=%s samples=%d loss=%.5f", m.name, m.samples, m.loss);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static boolean load(String name) {
+        if (name.endsWith(".gru")) {
+            return loadGru(name.substring(0, name.length() - 4));
+        }
+        if (!Files.exists(dir().resolve(safeName(name) + ".json"))
+                && Files.exists(dir().resolve(safeName(name) + ".gru.json"))) {
+            return loadGru(name);
+        }
         Path p = dir().resolve(safeName(name) + ".json");
         try (Reader r = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
             Model m = GSON.fromJson(r, Model.class);
@@ -114,6 +144,7 @@ public final class NeuroRotation {
                 return false;
             }
             active = m;
+            gru = null;
             resetState();
             SALog.event("NEURO", "loaded model=%s samples=%d loss=%.5f", m.name, m.samples, m.loss);
             return true;
@@ -124,6 +155,14 @@ public final class NeuroRotation {
 
     public static boolean delete(String name) {
         try {
+            if (name.endsWith(".gru")) {
+                String b = name.substring(0, name.length() - 4);
+                boolean ok = Files.deleteIfExists(dir().resolve(safeName(b) + ".gru.json"));
+                if (ok && gru != null && safeName(b).equals(safeName(gru.name))) {
+                    gru = null;
+                }
+                return ok;
+            }
             boolean ok = Files.deleteIfExists(dir().resolve(safeName(name) + ".json"));
             if (ok && active != null && safeName(name).equals(safeName(active.name))) {
                 active = null;
@@ -141,10 +180,13 @@ public final class NeuroRotation {
     }
 
     public static boolean hasModel() {
-        return active != null;
+        return active != null || gru != null;
     }
 
     public static String activeName() {
+        if (gru != null) {
+            return gru.name + " [GRU]";
+        }
         return active == null ? null : active.name;
     }
 
@@ -161,6 +203,7 @@ public final class NeuroRotation {
     }
 
     public static void resetState() {
+        NeuroGru.resetState();
         infState = false;
         java.util.Arrays.fill(infHist, 0f);
     }
@@ -351,6 +394,16 @@ public final class NeuroRotation {
         return r;
     }
 
+    /** {скорость p95, ускорение p95, доля смен направления} по записи. */
+    static double[] profileStats(List<float[]> data) {
+        Model tmp = new Model();
+        profile(tmp, data);
+        if (tmp.speedP95 <= 0) {
+            return null;
+        }
+        return new double[]{tmp.speedP95, tmp.accelP95, tmp.dirChangeRate};
+    }
+
     /** Профиль движений: перцентили скорости и ускорения и доля смен направления (по последовательным сэмплам). */
     private static void profile(Model m, List<float[]> data) {
         int n = data.size();
@@ -423,7 +476,8 @@ public final class NeuroRotation {
     public static float[] step(Minecraft client, float curYaw, float curPitch, float aimYaw, float aimPitch,
                                float dist, float maxDegPerTick) {
         Model m = active;
-        if (m == null || client.player == null) {
+        NeuroGru.Model g = gru;
+        if ((m == null && g == null) || client.player == null) {
             return null;
         }
         LocalPlayer p = client.player;
@@ -437,9 +491,27 @@ public final class NeuroRotation {
         double[] x = features(errYaw, errPitch, dist, errYaw - prevErrYaw, errPitch - prevErrPitch,
                 infHist, p.onGround(), p.getAttackStrengthScale(0.0f) >= 0.9f,
                 recTicksSinceAttack);
-        double[] y = forward(m, x, new double[H], new double[H]);
-        float dYaw = (float) Mth.clamp(y[0], -1.0, 1.0) * 20.0f;
-        float dPitch = (float) Mth.clamp(y[1], -1.0, 1.0) * 20.0f;
+        float dYaw;
+        float dPitch;
+        double profSpeed;
+        double profAccel;
+        if (g != null) {
+            // GRU: выборка из предсказанного распределения (не среднее), как у живого движения
+            double[] o = NeuroGru.infer(g, java.util.Arrays.copyOf(x, NeuroGru.IN));
+            ThreadLocalRandom rr = ThreadLocalRandom.current();
+            double sy = Mth.clamp(rr.nextGaussian(), -2.5, 2.5);
+            double sp = Mth.clamp(rr.nextGaussian(), -2.5, 2.5);
+            dYaw = (float) Mth.clamp(o[0] + o[2] * sy, -1.0, 1.0) * 20.0f;
+            dPitch = (float) Mth.clamp(o[1] + o[3] * sp, -1.0, 1.0) * 20.0f;
+            profSpeed = g.speedP95;
+            profAccel = g.accelP95;
+        } else {
+            double[] y = forward(m, x, new double[H], new double[H]);
+            dYaw = (float) Mth.clamp(y[0], -1.0, 1.0) * 20.0f;
+            dPitch = (float) Mth.clamp(y[1], -1.0, 1.0) * 20.0f;
+            profSpeed = m.speedP95;
+            profAccel = m.accelP95;
+        }
 
         // страховка: не уходить от цели и не перелетать её дальше чем на 1 градус
         dYaw = guard(dYaw, errYaw);
@@ -447,11 +519,11 @@ public final class NeuroRotation {
 
         // профиль игрока: не быстрее и не резче, чем он сам двигается
         float speedCap = maxDegPerTick;
-        if (m.speedP95 > 1.0) {
-            speedCap = Math.min(speedCap, (float) (m.speedP95 * 1.15));
+        if (profSpeed > 1.0) {
+            speedCap = Math.min(speedCap, (float) (profSpeed * 1.15));
         }
-        if (m.accelP95 > 0.5) {
-            float lim = (float) (m.accelP95 * 1.2);
+        if (profAccel > 0.5) {
+            float lim = (float) (profAccel * 1.2);
             dYaw = Mth.clamp(dYaw, infHist[0] - lim, infHist[0] + lim);
             dPitch = Mth.clamp(dPitch, infHist[1] - lim, infHist[1] + lim);
         }
@@ -489,16 +561,20 @@ public final class NeuroRotation {
 
     /** Задержка удара (в тиках) из распределения, записанного у игрока. 0 если данных нет. */
     public static int sampleAttackSlack() {
-        Model m = active;
-        if (m == null || m.attackSlack == null || m.attackSlack.length == 0) {
+        int[] sl = gru != null ? gru.attackSlack : (active != null ? active.attackSlack : null);
+        if (sl == null || sl.length == 0) {
             return 0;
         }
-        return Mth.clamp(m.attackSlack[ThreadLocalRandom.current().nextInt(m.attackSlack.length)], 0, 4);
+        return Mth.clamp(sl[ThreadLocalRandom.current().nextInt(sl.length)], 0, 4);
     }
 
     // ---------------------------------------------------------------- запись
 
     public static String startRecording(String name) {
+        return startRecording(name, false);
+    }
+
+    public static String startRecording(String name, boolean gruMode) {
         if (training) {
             return "Идёт обучение, подожди.";
         }
@@ -506,7 +582,23 @@ public final class NeuroRotation {
             return "Запись уже идёт: /train stop";
         }
         recName = safeName(name);
+        recGru = gruMode;
         recBase = null;
+        recGruBase = null;
+        episodeStarts.clear();
+        newEpisode = true;
+        if (gruMode) {
+            Path ge = dir().resolve(recName + ".gru.json");
+            if (Files.exists(ge)) {
+                try (Reader r = Files.newBufferedReader(ge, StandardCharsets.UTF_8)) {
+                    NeuroGru.Model b = GSON.fromJson(r, NeuroGru.Model.class);
+                    if (b != null && b.p != null && b.p.length == NeuroGru.NP) {
+                        recGruBase = b;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
         Path existing = dir().resolve(recName + ".json");
         if (Files.exists(existing)) {
             try (Reader r = Files.newBufferedReader(existing, StandardCharsets.UTF_8)) {
@@ -532,28 +624,48 @@ public final class NeuroRotation {
             return "Запись не идёт.";
         }
         recording = false;
-        if (samples.size() < MIN_SAMPLES) {
+        if (samples.size() < (recGru ? 1500 : MIN_SAMPLES)) {
             int n = samples.size();
             samples.clear();
-            return "Мало данных: " + n + " < " + MIN_SAMPLES + ". Подерись с игроками подольше.";
+            return "Мало данных: " + n + " < " + (recGru ? 1500 : MIN_SAMPLES) + ". Подерись с игроками подольше.";
         }
         final List<float[]> data = new ArrayList<>(samples);
         final List<Integer> slack = new ArrayList<>(slackSamples);
         final String name = recName;
         final Model base = recBase;
+        final boolean gruTrain = recGru;
+        final NeuroGru.Model gBase = recGruBase;
+        final List<Integer> eps = new ArrayList<>(episodeStarts);
         samples.clear();
         training = true;
         Thread t = new Thread(() -> {
             String msg;
             try {
-                Model m = train(name, data, slack, base);
-                save(m);
-                active = m;
-                resetState();
-                msg = "§aМодель " + name + (base != null ? " дообучена" : " обучена") + ": " + m.samples
-                        + " сэмплов, сессий " + m.sessions + ", ошибка " + String.format("%.4f", m.loss)
-                        + String.format(" | скорость p95 %.1f°, ускорение p95 %.1f°", m.speedP95, m.accelP95);
-                SALog.event("NEURO", "trained name=%s samples=%d loss=%.5f slack=%d", name, m.samples, m.loss, slack.size());
+                if (gruTrain) {
+                    NeuroGru.Model gm = NeuroGru.train(name, data, eps, slack, gBase);
+                    try (Writer w = Files.newBufferedWriter(
+                            dir().resolve(safeName(name) + ".gru.json"), StandardCharsets.UTF_8)) {
+                        GSON.toJson(gm, w);
+                    }
+                    gru = gm;
+                    active = null;
+                    NeuroGru.resetState();
+                    resetState();
+                    msg = "§aGRU " + name + (gBase != null ? " дообучена" : " обучена") + ": " + gm.samples
+                            + " сэмплов, сессий " + gm.sessions + ", NLL " + String.format("%.4f", gm.loss)
+                            + String.format(" | скорость p95 %.1f°, ускорение p95 %.1f°", gm.speedP95, gm.accelP95);
+                    SALog.event("NEURO", "trained GRU name=%s samples=%d nll=%.5f", name, gm.samples, gm.loss);
+                } else {
+                    Model m = train(name, data, slack, base);
+                    save(m);
+                    active = m;
+                    gru = null;
+                    resetState();
+                    msg = "§aМодель " + name + (base != null ? " дообучена" : " обучена") + ": " + m.samples
+                            + " сэмплов, сессий " + m.sessions + ", ошибка " + String.format("%.4f", m.loss)
+                            + String.format(" | скорость p95 %.1f°, ускорение p95 %.1f°", m.speedP95, m.accelP95);
+                    SALog.event("NEURO", "trained name=%s samples=%d loss=%.5f slack=%d", name, m.samples, m.loss, slack.size());
+                }
             } catch (Exception e) {
                 msg = "§cОбучение не удалось: " + e;
             }
@@ -599,6 +711,7 @@ public final class NeuroRotation {
         Player target = nearest(client, 6.0);
         if (target == null) {
             recHasPrev = false;
+            newEpisode = true;
             return;
         }
         Vec3 eye = p.getEyePosition();
@@ -619,6 +732,10 @@ public final class NeuroRotation {
                 if (Math.abs(errYaw) < 90.0f && samples.size() < MAX_SAMPLES) {
                     double[] f = features(errYaw, errPitch, dist, errYaw - recPrevErrYaw, errPitch - recPrevErrPitch,
                             recHist, p.onGround(), scale >= 0.9f, recTicksSinceAttack);
+                    if (newEpisode) {
+                        episodeStarts.add(samples.size());
+                        newEpisode = false;
+                    }
                     float[] s = new float[IN + OUT];
                     for (int i = 0; i < IN; i++) {
                         s[i] = (float) f[i];
