@@ -47,8 +47,8 @@ public final class Settings {
         try {
             RotationManager.maxHeadOffsetDeg = Float.parseFloat(p.getProperty("headCone", "180"));
             RotationManager.zoneCycling = Boolean.parseBoolean(p.getProperty("zoneCycling", "true"));
-            RotationManager.renderMode = Integer.parseInt(p.getProperty("renderMode", "0"));
-            RotationManager.fakeDeviation = Boolean.parseBoolean(p.getProperty("fakeDeviation", "true"));
+            RotationManager.renderMode = Integer.parseInt(p.getProperty("renderMode", "2"));
+            RotationManager.fakeDeviation = Boolean.parseBoolean(p.getProperty("fakeDeviation", "false"));
             SilentAuraClient.sprintResetTicks = Integer.parseInt(p.getProperty("sprintResetTicks", "1"));
         } catch (NumberFormatException ignored) {
         }

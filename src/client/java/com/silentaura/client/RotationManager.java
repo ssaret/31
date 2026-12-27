@@ -62,10 +62,18 @@ public class RotationManager {
 
     // Зоны прицела: голова -> плечо -> торс, смена каждые 2-3 тика с случайными прыжками (в т.ч. голова -> торс)
     public static boolean zoneCycling = true;
-    private static final double[] ZONE_Y = {0.92, 0.78, 0.55};
+    private static final double[] ZONE_Y = {0.92, 0.80, 0.62};
     private static int zone = 0;
     private static int zoneTicksLeft = 0;
     private static double zoneJitter = 0.0;
+
+    private static double zoneYSmooth = 0.92;
+
+    /** Плавный переход между зонами (без рывков головы): ~30% дистанции за тик. */
+    private static void smoothZone() {
+        double goal = Mth.clamp(ZONE_Y[zone] + zoneJitter, 0.35, 0.95);
+        zoneYSmooth += (goal - zoneYSmooth) * 0.30;
+    }
 
     private static void advanceZone() {
         if (zoneTicksLeft > 0) {
@@ -110,9 +118,9 @@ public class RotationManager {
     private static int switchCooldownTicks = 0;
 
     // Анти-бан «отвод»: короткое отклонение прицела в сторону и мгновенный возврат (только между ударами)
-    public static boolean fakeDeviation = true;
+    public static boolean fakeDeviation = false;
     /** Вид своей модели: 0 = silent (ваниль, ничего не видно), 1 = голова на цель, 2 = тело и голова на цель. */
-    public static int renderMode = 0;
+    public static int renderMode = 2;
     private static int fakeTicksLeft = 0;
     private static int lostSightTicks = 0;
     private static int fakeNextIn = 20;
@@ -260,7 +268,7 @@ public class RotationManager {
         boolean sightLost = false;
         if (currentTarget != null && isTrackable(client, currentTarget, eyePos)) {
             if (pickAimPoint(client, eyePos, currentTarget, curYaw, curPitch) == null) {
-                sightLost = ++lostSightTicks > 3; // цель за стеной дольше 3 тиков — отпускаем
+                sightLost = ++lostSightTicks > 12; // цель за стеной дольше 3 тиков — отпускаем
             } else {
                 lostSightTicks = 0;
             }
@@ -312,6 +320,9 @@ public class RotationManager {
 
         // Если текущая ротация уже даёт попадание по цели, поворот не нужен: так нет вращения вокруг цели вплотную
         // и нет лишних пакетов поворота.
+        if (zoneCycling) {
+            smoothZone();
+        }
         if (zoneCycling && client.player.getAttackStrengthScale(0.5f) < 0.9f) {
             advanceZone();
         }
@@ -344,7 +355,7 @@ public class RotationManager {
         boolean inCritWindow = !client.player.onGround()
                 && client.player.fallDistance > 0.02
                 && client.player.getAttackStrengthScale(0.5f) >= 0.88f;
-        if (flickBurstTicks == 0 && critSnapCooldown == 0 && inCritWindow && angularGap > 9.0f
+        if (false && flickBurstTicks == 0 && critSnapCooldown == 0 && inCritWindow && angularGap > 9.0f
                 && !(neuralMode && NeuroRotation.hasModel())) {
             startFlickBurst(2, angularGap);
             critSnapCooldown = 6;
@@ -479,7 +490,7 @@ public class RotationManager {
         double[] xs = {minX, (minX + maxX) * 0.5, maxX};
         double[] zs = {minZ, (minZ + maxZ) * 0.5, maxZ};
         double[] yFractions = (zoneCycling && target == currentTarget)
-                ? new double[]{Mth.clamp(ZONE_Y[zone] + zoneJitter, 0.35, 0.95)}
+                ? new double[]{Mth.clamp(zoneYSmooth, 0.35, 0.95)}
                 : new double[]{0.32, 0.55, 0.75, 0.90};
 
         List<Vec3> candidates = new ArrayList<>(xs.length * zs.length * yFractions.length);

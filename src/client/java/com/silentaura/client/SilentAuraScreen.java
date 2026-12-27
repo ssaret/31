@@ -136,7 +136,7 @@ public class SilentAuraScreen extends Screen {
                 }).bounds(cx - 154, y, 308, 20).build());
 
         y += 24;
-        String[] rm = {"silent (ничего не видно)", "голова на цель", "тело и голова на цель"};
+        String[] rm = {"как в ванили", "голова на цель", "тело и голова на цель"};
         addRenderableWidget(Button.builder(Component.literal("Вид модели: " + rm[RotationManager.renderMode % 3]),
                 b -> {
                     RotationManager.renderMode = (RotationManager.renderMode + 1) % 3;
