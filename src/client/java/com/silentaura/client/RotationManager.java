@@ -348,6 +348,9 @@ public class RotationManager {
         // упреждение на пол тика движения цели, чтобы голова не отставала
         aimPoint = aimPoint.add((currentTarget.getX() - currentTarget.xo) * 0.5, 0.0,
                 (currentTarget.getZ() - currentTarget.zo) * 0.5);
+        // медленный дрейф точки прицела внутри хитбокса (±0.03 блока), чтобы прицел не был идеально неподвижным
+        double driftT = System.currentTimeMillis() / 400.0;
+        aimPoint = aimPoint.add(Math.sin(driftT) * 0.03, 0.0, Math.cos(driftT) * 0.03);
         float[] targetAngles = calculateAngles(eyePos, aimPoint);
         float angularGap = getAngleFrom(serverYRot, serverXRot, eyePos, aimPoint);
 
