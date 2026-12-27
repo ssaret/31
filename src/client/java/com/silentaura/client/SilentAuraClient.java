@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class SilentAuraClient implements ClientModInitializer {
-    public static boolean prioritizeCrits = false;
+    public static boolean prioritizeCrits = true;
     // Сброс спринта после удара: ticks > 0 фиксирует длительность, 0 = по пингу (2-3 тика)
     public static int sprintResetTicks = 0;
     // true = как ручной W-tap: на время сброса отпускается вперёд (без лишних пакетов), false = только setSprinting(false)
@@ -166,26 +166,24 @@ public class SilentAuraClient implements ClientModInitializer {
             return checkHumanDelay();
         }
 
+        // Умные криты: groundedReadyTicks здесь = сколько тиков прошло с готовности кулдауна
+        groundedReadyTicks++;
         if (!player.onGround()) {
-            groundedReadyTicks = 0;
-            humanDelayTicks = -1;
-            return isCriticalPhase(player);
+            if (isCriticalPhase(player)) {
+                return true; // в падении (прыжок или мини-прыжок): бьём сразу, это крит
+            }
+            return groundedReadyTicks > MAX_CRIT_WAIT_AIR; // взлёт: ждём пик, но не дольше лимита
         }
-
         boolean hasHeadroom = client.level != null
                 && client.level.noCollision(player, player.getBoundingBox().move(0.0, 0.5, 0.0));
         if (client.options.keyJump.isDown() && hasHeadroom) {
-            resetTickCounters();
-            return false;
+            return groundedReadyTicks > MAX_CRIT_WAIT_GROUND; // игрок прыгает: ждём его прыжок
         }
-
-        groundedReadyTicks++;
-        if (groundedReadyTicks < 2) {
-            return false;
-        }
-
-        return checkHumanDelay();
+        return true; // на земле без прыжка крита не будет: не задерживаем удар
     }
+
+    private static final int MAX_CRIT_WAIT_AIR = 8;
+    private static final int MAX_CRIT_WAIT_GROUND = 4;
 
     private static boolean checkHumanDelay() {
         if (humanDelayTicks < 0) {
@@ -211,6 +209,9 @@ public class SilentAuraClient implements ClientModInitializer {
             return;
         }
 
+        if (isCriticalPhase(player) && player.isSprinting()) {
+            player.setSprinting(false); // в 1.9+ крит невозможен в спринте
+        }
         logAttack(client, player, target);
         client.gameMode.attack(player, target);
         player.swing(InteractionHand.MAIN_HAND);
