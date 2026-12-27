@@ -570,8 +570,11 @@ public final class NeuroRotation {
             ThreadLocalRandom rr = ThreadLocalRandom.current();
             double sy = Mth.clamp(rr.nextGaussian(), -2.5, 2.5);
             double sp = Mth.clamp(rr.nextGaussian(), -2.5, 2.5);
-            dYaw = (float) Mth.clamp(o[0] + o[2] * sy, -1.0, 1.0) * 20.0f;
-            dPitch = (float) Mth.clamp(o[1] + o[3] * sp, -1.0, 1.0) * 20.0f;
+            // шум выборки уменьшен (плавность), затем сглаживание с прошлым тиком и подтяжка к цели
+            dYaw = (float) Mth.clamp(o[0] + o[2] * sy * 0.35, -1.0, 1.0) * 20.0f;
+            dPitch = (float) Mth.clamp(o[1] + o[3] * sp * 0.35, -1.0, 1.0) * 20.0f;
+            dYaw = dYaw * 0.55f + infHist[0] * 0.20f + errYaw * 0.25f * 0.30f;
+            dPitch = dPitch * 0.55f + infHist[1] * 0.20f + errPitch * 0.25f * 0.30f;
             profSpeed = g.speedP95;
             profAccel = g.accelP95;
         } else {

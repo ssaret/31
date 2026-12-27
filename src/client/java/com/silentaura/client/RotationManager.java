@@ -34,8 +34,8 @@ public class RotationManager {
     // Лимиты скорости поворота в градусах за тик. НЕ откалиброваны под античит, это стартовые значения.
     // Лимит в градусах не зависит от чувствительности: в отсчётах мыши он пересчитывается через реальный GCD.
     public static float calmMaxDegPerTick = 9.0f;
-    public static float flickMaxDegPerTick = 16.0f;
-    public static float flickSettleDegPerTick = 14.0f;
+    public static float flickMaxDegPerTick = 12.0f;
+    public static float flickSettleDegPerTick = 9.0f;
     public static float returnMaxDegPerTick = 12.0f;
 
     // Голова (серверная ротация) отклоняется от камеры не более чем на этот угол по yaw и pitch.
@@ -45,7 +45,7 @@ public class RotationManager {
     // Режим ротации: false = классическая (исправленная), true = обучаемая нейро-ротация
     public static boolean neuralMode = false;
     // Предел изменения скорости поворота между тиками (градусов/тик за тик): гасит снапы
-    public static float maxAccelDegPerTick = 10.0f;
+    public static float maxAccelDegPerTick = 6.0f;
     private static long lastYawCounts = 0;
     private static long lastPitchCounts = 0;
     public static float bodyTurnMaxDegPerTick = 8.0f;
@@ -129,6 +129,33 @@ public class RotationManager {
         double dx = t.getX() - me.getX();
         double dz = t.getZ() - me.getZ();
         return dx * dx + dz * dz < 0.35 * 0.35 && Math.abs(t.getY() - me.getY()) < 1.0;
+    }
+
+    // Тело визуально смотрит на цель (с отставанием ровно в 1 тик), голова меняет только точку прицеливания
+    private static float bodyYawCur = 0.0f;
+    private static float bodyYawPrev = 0.0f;
+    private static boolean bodyYawValid = false;
+
+    public static boolean hasRenderBody() {
+        return bodyYawValid && enabled && currentTarget != null;
+    }
+
+    public static float getRenderBodyYaw() {
+        return bodyYawPrev;
+    }
+
+    private static void updateBodyYaw(Vec3 eyePos) {
+        Vec3 c = currentTarget.getBoundingBox().getCenter();
+        float yaw = calculateAngles(eyePos, c)[0];
+        float unwrapped = serverYRot + Mth.wrapDegrees(yaw - serverYRot);
+        if (!bodyYawValid) {
+            bodyYawCur = unwrapped;
+            bodyYawPrev = unwrapped;
+            bodyYawValid = true;
+        } else {
+            bodyYawPrev = bodyYawCur;
+            bodyYawCur = unwrapped;
+        }
     }
 
     private static Vec3 fallbackAim(Player t) {
@@ -268,6 +295,7 @@ public class RotationManager {
         }
 
         if (currentTarget == null) {
+            bodyYawValid = false;
             flickBurstTicks = 0;
             onTargetHold = false;
             smoothReturnToCamera(client);
@@ -286,6 +314,7 @@ public class RotationManager {
             advanceZone();
         }
         updateFake(client);
+        updateBodyYaw(eyePos);
         onTargetHold = fakeTicksLeft == 0 && isOnTarget(client, eyePos, serverYRot, serverXRot, currentTarget)
                 && withinCone(client, serverYRot, serverXRot)
                 && zoneClose(client, eyePos);
@@ -407,8 +436,8 @@ public class RotationManager {
         ThreadLocalRandom r = ThreadLocalRandom.current();
         fakeTicksLeft = r.nextInt(2, 4);
         fakeNextIn = r.nextInt(15, 41);
-        fakeYaw = (r.nextBoolean() ? 1.0f : -1.0f) * (6.0f + r.nextFloat() * 8.0f);
-        fakePitch = (r.nextFloat() - 0.5f) * 8.0f;
+        fakeYaw = (r.nextBoolean() ? 1.0f : -1.0f) * (2.5f + r.nextFloat() * 3.0f);
+        fakePitch = (r.nextFloat() - 0.5f) * 9.0f;
         SALog.event("FAKE", "deviation yaw=%.1f pitch=%.1f ticks=%d", fakeYaw, fakePitch, fakeTicksLeft);
     }
 
@@ -760,7 +789,7 @@ public class RotationManager {
             float jitter = 0.93f + rng.nextFloat() * 0.14f;
 
             dynamicFactor = Mth.clamp(flickFactor * ballisticProfile * jitter, 0.36f, 0.80f);
-            maxCounts = degToCounts((flickBurstTicks == 1) ? flickSettleDegPerTick : flickMaxDegPerTick, gcd);
+            maxCounts = degToCounts(((flickBurstTicks == 1) ? flickSettleDegPerTick : flickMaxDegPerTick) * (0.78f + 0.22f * rng.nextFloat()), gcd);
         } else if (trackingTarget) {
             float normalizedDist = Mth.clamp(totalDistance / 32.0f, 0.0f, 1.0f);
             float curveMultiplier = 0.72f + 0.45f * (float) Math.sin(normalizedDist * Math.PI * 0.5);
