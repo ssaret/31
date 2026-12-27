@@ -23,11 +23,11 @@ import java.util.regex.Pattern;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class SilentAuraClient implements ClientModInitializer {
-    public static boolean prioritizeCrits = true;
+    public static boolean prioritizeCrits = false;
     // Сброс спринта после удара: ticks > 0 фиксирует длительность, 0 = по пингу (2-3 тика)
-    public static int sprintResetTicks = 1;
+    public static int sprintResetTicks = 0;
     // true = как ручной W-tap: на время сброса отпускается вперёд (без лишних пакетов), false = только setSprinting(false)
-    public static boolean sprintResetLegit = true;
+    public static boolean sprintResetLegit = false;
     private static KeyMapping toggleKey;
 
     private static int groundedReadyTicks = 0;
@@ -156,7 +156,7 @@ public class SilentAuraClient implements ClientModInitializer {
         }
 
         // Пинг-компенсированный порог шкалы перезарядки (0.985 - 1.000)
-        float requiredScale = PingTracker.getRequiredCooldownScale();
+        float requiredScale = Math.min(PingTracker.getRequiredCooldownScale(), 0.95f);
         if (player.getAttackStrengthScale(0.5f) < requiredScale) {
             resetTickCounters();
             return false;
@@ -195,7 +195,7 @@ public class SilentAuraClient implements ClientModInitializer {
             } else if (RotationManager.neuralMode && NeuroRotation.hasModel()) {
                 humanDelayTicks = NeuroRotation.sampleAttackSlack();
             } else {
-                humanDelayTicks = ThreadLocalRandom.current().nextInt(100) < 35 ? 1 : 0;
+                humanDelayTicks = 0;
             }
         }
         if (humanDelayTicks > 0) {
@@ -209,11 +209,6 @@ public class SilentAuraClient implements ClientModInitializer {
         LocalPlayer player = client.player;
         if (player == null || client.gameMode == null) {
             return;
-        }
-
-        if (prioritizeCrits && isCriticalPhase(player) && player.isSprinting()) {
-            player.setSprinting(false);
-            sprintSuppressTicks = sprintResetTicks > 0 ? sprintResetTicks : PingTracker.getSprintSuppressTicks();
         }
 
         logAttack(client, player, target);
