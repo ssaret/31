@@ -155,8 +155,6 @@ public final class NeuroRotation {
     public static boolean load(String name) {
         boolean ok = loadRaw(name);
         if (ok) {
-            RotationManager.neuralMode = true;
-            Settings.save();
         }
         return ok;
     }
@@ -777,9 +775,7 @@ public final class NeuroRotation {
                 msg = "§cОбучение не удалось: " + e;
             }
             if (msg.startsWith("§a")) {
-                RotationManager.neuralMode = true;
-                Settings.save();
-            }
+                }
             training = false;
             final String out = msg;
             client.execute(() -> {

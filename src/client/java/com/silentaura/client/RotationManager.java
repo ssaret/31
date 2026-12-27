@@ -33,25 +33,25 @@ public class RotationManager {
 
     // Лимиты скорости поворота в градусах за тик. НЕ откалиброваны под античит, это стартовые значения.
     // Лимит в градусах не зависит от чувствительности: в отсчётах мыши он пересчитывается через реальный GCD.
-    public static float calmMaxDegPerTick = 9.0f;
-    public static float flickMaxDegPerTick = 12.0f;
-    public static float flickSettleDegPerTick = 9.0f;
-    public static float returnMaxDegPerTick = 12.0f;
+    public static float calmMaxDegPerTick = 45.0f;
+    public static float flickMaxDegPerTick = 60.0f;
+    public static float flickSettleDegPerTick = 40.0f;
+    public static float returnMaxDegPerTick = 25.0f;
 
     // Голова (серверная ротация) отклоняется от камеры не более чем на этот угол по yaw и pitch.
     // За пределами конуса камера/тело поворачивается к цели сама.
     public static float maxHeadOffsetDeg = 180.0f;
     public static boolean bodyFollow = false;
     // Режим ротации: false = классическая (исправленная), true = обучаемая нейро-ротация
-    public static boolean neuralMode = false;
+    public static final boolean neuralMode = false;
     // Предел изменения скорости поворота между тиками (градусов/тик за тик): гасит снапы
-    public static float maxAccelDegPerTick = 6.0f;
+    public static float maxAccelDegPerTick = 45.0f;
     private static long lastYawCounts = 0;
     private static long lastPitchCounts = 0;
     public static float bodyTurnMaxDegPerTick = 8.0f;
     public static float bodyTurnFactor = 0.30f;
 
-    public static float calmTrackFactor = 0.30f;
+    public static float calmTrackFactor = 0.75f;
     public static float flickFactor = 0.68f;
 
     // Внутренний отступ от хитбокса при выборе точки прицеливания
@@ -72,7 +72,7 @@ public class RotationManager {
     /** Плавный переход между зонами (без рывков головы): ~30% дистанции за тик. */
     private static void smoothZone() {
         double goal = Mth.clamp(ZONE_Y[zone] + zoneJitter, 0.35, 0.95);
-        zoneYSmooth += (goal - zoneYSmooth) * 0.30;
+        zoneYSmooth += (goal - zoneYSmooth) * 0.55;
     }
 
     private static void advanceZone() {
@@ -808,7 +808,7 @@ public class RotationManager {
             float curveMultiplier = 0.72f + 0.45f * (float) Math.sin(normalizedDist * Math.PI * 0.5);
             float jitter = 0.88f + rng.nextFloat() * 0.24f;
 
-            dynamicFactor = Mth.clamp(calmTrackFactor * curveMultiplier * jitter, 0.15f, 0.42f);
+            dynamicFactor = Mth.clamp(calmTrackFactor * curveMultiplier * jitter, 0.60f, 0.95f);
             maxCounts = degToCounts(calmMaxDegPerTick, gcd);
         } else {
             dynamicFactor = 0.36f + rng.nextFloat() * 0.08f;

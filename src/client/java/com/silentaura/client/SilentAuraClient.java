@@ -29,7 +29,6 @@ public class SilentAuraClient implements ClientModInitializer {
     // true = как ручной W-tap: на время сброса отпускается вперёд (без лишних пакетов), false = только setSprinting(false)
     public static boolean sprintResetLegit = true;
     private static KeyMapping toggleKey;
-    private static KeyMapping guiKey;
 
     private static int groundedReadyTicks = 0;
     private static int humanDelayTicks = -1;
@@ -52,17 +51,9 @@ public class SilentAuraClient implements ClientModInitializer {
                 KeyMapping.Category.MISC
         ));
 
-        guiKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-                "key.silent-aura.gui",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_RIGHT_SHIFT,
-                KeyMapping.Category.MISC
-        ));
 
-        ClientTickEvents.START_CLIENT_TICK.register(NeuroRotation::onStartTick);
+
         ClientTickEvents.END_CLIENT_TICK.register(this::onEndTick);
-        NeuroCommands.register();
-        Settings.load();
     }
 
     private static final Pattern ANTICHEAT_CHAT = Pattern.compile(
@@ -80,11 +71,6 @@ public class SilentAuraClient implements ClientModInitializer {
     }
 
     private void onEndTick(Minecraft client) {
-        while (guiKey.consumeClick()) {
-            if (client.screen == null && client.player != null) {
-                client.setScreen(new SilentAuraScreen());
-            }
-        }
         while (toggleKey.consumeClick()) {
             RotationManager.enabled = !RotationManager.enabled;
             SALog.sessionInfo(client, RotationManager.enabled ? "toggle-on" : "toggle-off");
