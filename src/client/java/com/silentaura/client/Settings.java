@@ -23,6 +23,7 @@ public final class Settings {
         p.setProperty("model", key == null ? "" : key);
         p.setProperty("headCone", Float.toString(RotationManager.maxHeadOffsetDeg));
         p.setProperty("zoneCycling", Boolean.toString(RotationManager.zoneCycling));
+        p.setProperty("renderMode", Integer.toString(RotationManager.renderMode));
         p.setProperty("fakeDeviation", Boolean.toString(RotationManager.fakeDeviation));
         p.setProperty("sprintResetTicks", Integer.toString(SilentAuraClient.sprintResetTicks));
         try (Writer w = Files.newBufferedWriter(file(), StandardCharsets.UTF_8)) {
@@ -46,6 +47,7 @@ public final class Settings {
         try {
             RotationManager.maxHeadOffsetDeg = Float.parseFloat(p.getProperty("headCone", "180"));
             RotationManager.zoneCycling = Boolean.parseBoolean(p.getProperty("zoneCycling", "true"));
+            RotationManager.renderMode = Integer.parseInt(p.getProperty("renderMode", "0"));
             RotationManager.fakeDeviation = Boolean.parseBoolean(p.getProperty("fakeDeviation", "true"));
             SilentAuraClient.sprintResetTicks = Integer.parseInt(p.getProperty("sprintResetTicks", "1"));
         } catch (NumberFormatException ignored) {

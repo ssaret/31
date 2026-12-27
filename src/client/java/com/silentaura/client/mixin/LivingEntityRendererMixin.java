@@ -22,7 +22,10 @@ public abstract class LivingEntityRendererMixin {
         if (entity != mc.player || !RotationManager.enabled || !RotationManager.hasRotation()) {
             return;
         }
-        if (RotationManager.hasRenderBody()) {
+        if (RotationManager.renderMode == 0) {
+            return;
+        }
+        if (RotationManager.renderMode == 2 && RotationManager.hasRenderBody()) {
             // тело смотрит на цель, голова отклоняется от тела не более чем на 75° (как в ванили)
             state.bodyRot = RotationManager.getRenderBodyYaw();
         }

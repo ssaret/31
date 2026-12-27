@@ -111,6 +111,8 @@ public class RotationManager {
 
     // Анти-бан «отвод»: короткое отклонение прицела в сторону и мгновенный возврат (только между ударами)
     public static boolean fakeDeviation = true;
+    /** Вид своей модели: 0 = silent (ваниль, ничего не видно), 1 = голова на цель, 2 = тело и голова на цель. */
+    public static int renderMode = 0;
     private static int fakeTicksLeft = 0;
     private static int lostSightTicks = 0;
     private static int fakeNextIn = 20;

@@ -135,6 +135,14 @@ public class SilentAuraScreen extends Screen {
                     rebuildWidgets();
                 }).bounds(cx - 154, y, 308, 20).build());
 
+        y += 24;
+        String[] rm = {"silent (ничего не видно)", "голова на цель", "тело и голова на цель"};
+        addRenderableWidget(Button.builder(Component.literal("Вид модели: " + rm[RotationManager.renderMode % 3]),
+                b -> {
+                    RotationManager.renderMode = (RotationManager.renderMode + 1) % 3;
+                    rebuildWidgets();
+                }).bounds(cx - 154, y, 308, 20).build());
+
         addRenderableWidget(Button.builder(Component.literal("Закрыть"), b -> onClose())
                 .bounds(cx - 50, this.height - 30, 100, 20).build());
     }
