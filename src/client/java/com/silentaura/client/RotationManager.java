@@ -118,7 +118,7 @@ public class RotationManager {
     private static int switchCooldownTicks = 0;
 
     // Анти-бан «отвод»: короткое отклонение прицела в сторону и мгновенный возврат (только между ударами)
-    public static boolean fakeDeviation = false;
+    public static boolean fakeDeviation = true;
     /** Вид своей модели: 0 = silent (ваниль, ничего не видно), 1 = голова на цель, 2 = тело и голова на цель. */
     public static int renderMode = 2;
     private static int fakeTicksLeft = 0;
@@ -438,22 +438,36 @@ public class RotationManager {
     /** Планировщик отвода: только пока удар не готов; всегда возвращается к цели через 2–3 тика. */
     private static void updateFake(Minecraft client) {
         float strength = client.player.getAttackStrengthScale(0.5f);
-        if (!fakeDeviation || strength >= 0.9f) {
+        if (!fakeDeviation) {
             fakeTicksLeft = 0;
             return;
         }
         if (fakeTicksLeft > 0) {
-            fakeTicksLeft--;
+            if (strength >= 0.9f) {
+                fakeTicksLeft = 0; // удар готов: сразу возвращаемся на цель
+            } else {
+                fakeTicksLeft--;
+            }
             return;
         }
-        if (--fakeNextIn > 0) {
-            return;
+        if (fakeNextIn > 0) {
+            fakeNextIn--;
+        }
+        if (fakeNextIn > 0 || strength >= 0.9f) {
+            return; // отвод только между ударами
         }
         ThreadLocalRandom r = ThreadLocalRandom.current();
-        fakeTicksLeft = r.nextInt(2, 4);
-        fakeNextIn = r.nextInt(15, 41);
-        fakeYaw = (r.nextBoolean() ? 1.0f : -1.0f) * (2.5f + r.nextFloat() * 3.0f);
-        fakePitch = (r.nextFloat() - 0.5f) * 9.0f;
+        fakeTicksLeft = 2;
+        fakeNextIn = 15;
+        float mag = 9.0f + r.nextFloat() * 5.0f; // резкий отвод 9-14 градусов
+        fakeYaw = 0.0f;
+        fakePitch = 0.0f;
+        switch (r.nextInt(4)) {
+            case 0 -> fakePitch = -mag; // вверх
+            case 1 -> fakePitch = mag;  // вниз
+            case 2 -> fakeYaw = -mag;   // влево
+            default -> fakeYaw = mag;   // вправо
+        }
         SALog.event("FAKE", "deviation yaw=%.1f pitch=%.1f ticks=%d", fakeYaw, fakePitch, fakeTicksLeft);
     }
 
@@ -734,8 +748,16 @@ public class RotationManager {
      * Состояния, в которых физика зависит от направления взгляда (полёт на элитрах, транспорт)
      * или клиент шлёт ротацию не через sendPosition: подмену ротации в них не ведём.
      */
+    /** Аура работает только с оружием в основной руке: мечи, топоры, булава, трезубец, копья. */
+    public static boolean holdingWeapon(Player player) {
+        String id = net.minecraft.core.registries.BuiltInRegistries.ITEM
+                .getKey(player.getMainHandItem().getItem()).getPath();
+        return id.endsWith("_sword") || id.endsWith("_axe") || id.endsWith("_spear")
+                || id.equals("mace") || id.equals("trident");
+    }
+
     public static boolean isSuspended(Player player) {
-        return player.isPassenger() || player.isFallFlying() || player.isSleeping() || !player.isAlive();
+        return !holdingWeapon(player) || player.isPassenger() || player.isFallFlying() || player.isSleeping() || !player.isAlive();
     }
 
     public static void beginSpoof(float cameraYRot) {
