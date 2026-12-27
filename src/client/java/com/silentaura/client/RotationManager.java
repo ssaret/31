@@ -345,6 +345,9 @@ public class RotationManager {
             aimPoint = fallbackAim(currentTarget);
         }
 
+        // упреждение на пол тика движения цели, чтобы голова не отставала
+        aimPoint = aimPoint.add((currentTarget.getX() - currentTarget.xo) * 0.5, 0.0,
+                (currentTarget.getZ() - currentTarget.zo) * 0.5);
         float[] targetAngles = calculateAngles(eyePos, aimPoint);
         float angularGap = getAngleFrom(serverYRot, serverXRot, eyePos, aimPoint);
 
@@ -801,15 +804,15 @@ public class RotationManager {
                     : (0.95f + 0.15f * (float) Math.sin(phaseProgress * Math.PI));
             float jitter = 0.93f + rng.nextFloat() * 0.14f;
 
-            dynamicFactor = Mth.clamp(flickFactor * ballisticProfile * jitter, 0.36f, 0.80f);
-            maxCounts = degToCounts(((flickBurstTicks == 1) ? flickSettleDegPerTick : flickMaxDegPerTick) * (0.78f + 0.22f * rng.nextFloat()), gcd);
+            dynamicFactor = 1.0f;
+            maxCounts = degToCounts(180.0f, gcd);
         } else if (trackingTarget) {
             float normalizedDist = Mth.clamp(totalDistance / 32.0f, 0.0f, 1.0f);
             float curveMultiplier = 0.72f + 0.45f * (float) Math.sin(normalizedDist * Math.PI * 0.5);
             float jitter = 0.88f + rng.nextFloat() * 0.24f;
 
-            dynamicFactor = Mth.clamp(calmTrackFactor * curveMultiplier * jitter, 0.60f, 0.95f);
-            maxCounts = degToCounts(calmMaxDegPerTick, gcd);
+            dynamicFactor = 1.0f; // магнит: за тик сразу на точку
+            maxCounts = degToCounts(180.0f, gcd);
         } else {
             dynamicFactor = 0.36f + rng.nextFloat() * 0.08f;
             maxCounts = degToCounts(returnMaxDegPerTick, gcd);
@@ -822,7 +825,7 @@ public class RotationManager {
         long pitchCounts = Math.round(stepPitch / gcd);
 
         // Ограничение ускорения: скорость поворота не меняется резче, чем на maxAccelDegPerTick за тик
-        if (trackingTarget) {
+        if (false && trackingTarget) {
             long maxAcc = degToCounts(maxAccelDegPerTick, gcd);
             yawCounts = Math.max(lastYawCounts - maxAcc, Math.min(lastYawCounts + maxAcc, yawCounts));
             pitchCounts = Math.max(lastPitchCounts - maxAcc, Math.min(lastPitchCounts + maxAcc, pitchCounts));
@@ -864,8 +867,8 @@ public class RotationManager {
     // Розовый шум (фильтр Пола Келле): низкочастотный дрейф + немного тремора, как у руки.
     // Всегда переводится в целые отсчёты мыши, поэтому сетка GCD не нарушается.
     public static boolean humanNoise = true;
-    public static float noiseYawDeg = 0.35f;
-    public static float noisePitchDeg = 0.22f;
+    public static float noiseYawDeg = 0.12f;
+    public static float noisePitchDeg = 0.08f;
     private static final float[] PINK_YAW = new float[7];
     private static final float[] PINK_PITCH = new float[7];
 
