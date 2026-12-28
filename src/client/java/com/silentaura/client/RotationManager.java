@@ -123,7 +123,9 @@ public class RotationManager {
     public static int renderMode = 2;
     private static int fakeTicksLeft = 0;
     private static int lostSightTicks = 0;
-    private static int fakeNextIn = 20;
+    private static int fakeNextIn = 14;
+    private static int fakePostponed = 0;
+    private static int fakeRecover = 0;
     private static float fakeYaw = 0.0f;
     private static float fakePitch = 0.0f;
 
@@ -281,6 +283,7 @@ public class RotationManager {
             flickBurstTicks = 0;
             onTargetHold = false;
             fakeTicksLeft = 0;
+            fakeRecover = 0;
         }
 
         if (currentTarget == null && switchCooldownTicks == 0) {
@@ -420,6 +423,7 @@ public class RotationManager {
             currentTarget = null;
         }
         fakeTicksLeft = 0;
+        fakeRecover = 0;
         flickBurstTicks = 0;
         smoothReturnToCamera(client);
     }
@@ -435,30 +439,45 @@ public class RotationManager {
         return eyePos.distanceTo(getClosestPoint(eyePos, target.getBoundingBox())) <= trackRange;
     }
 
-    /** Планировщик отвода: только пока удар не готов; всегда возвращается к цели через 2–3 тика. */
+    /** Идёт ли отвод прицела (или тик возврата после него): в это время триггер-бот не бьёт. */
+    public static boolean isFakeBlockingAttack() {
+        return fakeDeviation && (fakeTicksLeft > 0 || fakeRecover > 0);
+    }
+
+    /**
+     * Планировщик отвода: старт каждые 10-18 тиков (случайно), отвод длится 2 тика.
+     * Если удар как раз готов, отвод откладывается максимум на 3 тика, потом всё равно идёт, а удар ждёт его конца.
+     */
     private static void updateFake(Minecraft client) {
-        float strength = client.player.getAttackStrengthScale(0.5f);
         if (!fakeDeviation) {
             fakeTicksLeft = 0;
+            fakeRecover = 0;
             return;
         }
-        if (fakeTicksLeft > 0) {
-            if (strength >= 0.9f) {
-                fakeTicksLeft = 0; // удар готов: сразу возвращаемся на цель
-            } else {
-                fakeTicksLeft--;
-            }
-            return;
+        if (fakeRecover > 0) {
+            fakeRecover--;
         }
         if (fakeNextIn > 0) {
             fakeNextIn--;
         }
-        if (fakeNextIn > 0 || strength >= 0.9f) {
-            return; // отвод только между ударами
+        if (fakeTicksLeft > 0) {
+            fakeTicksLeft--;
+            if (fakeTicksLeft == 0) {
+                fakeRecover = 1;
+            }
+            return;
         }
+        if (fakeNextIn > 0) {
+            return;
+        }
+        if (client.player.getAttackStrengthScale(0.5f) >= 0.9f && fakePostponed < 3) {
+            fakePostponed++;
+            return;
+        }
+        fakePostponed = 0;
         ThreadLocalRandom r = ThreadLocalRandom.current();
         fakeTicksLeft = 2;
-        fakeNextIn = 15;
+        fakeNextIn = 10 + r.nextInt(9); // следующий отвод через 10..18 тиков от старта этого
         float mag = 9.0f + r.nextFloat() * 5.0f; // резкий отвод 9-14 градусов
         fakeYaw = 0.0f;
         fakePitch = 0.0f;
@@ -468,7 +487,7 @@ public class RotationManager {
             case 2 -> fakeYaw = -mag;   // влево
             default -> fakeYaw = mag;   // вправо
         }
-        SALog.event("FAKE", "deviation yaw=%.1f pitch=%.1f ticks=%d", fakeYaw, fakePitch, fakeTicksLeft);
+        SALog.event("FAKE", "deviation yaw=%.1f pitch=%.1f ticks=%d next=%d", fakeYaw, fakePitch, fakeTicksLeft, fakeNextIn);
     }
 
     private static boolean isValidTarget(Minecraft client, Player target, Vec3 eyePos, float yaw, float pitch, float range) {

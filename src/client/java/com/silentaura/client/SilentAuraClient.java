@@ -122,6 +122,7 @@ public class SilentAuraClient implements ClientModInitializer {
             return;
         }
 
+        trackHurt(client.player);
         Player target = RotationManager.getTarget();
         if (target == null) {
             return;
@@ -154,6 +155,9 @@ public class SilentAuraClient implements ClientModInitializer {
             resetTickCounters();
             return false;
         }
+        if (RotationManager.isFakeBlockingAttack()) {
+            return false; // прицел сейчас отведён: удар подождёт 2-3 тика
+        }
 
         // Пинг-компенсированный порог шкалы перезарядки (0.985 - 1.000)
         float requiredScale = Math.min(PingTracker.getRequiredCooldownScale(), 0.95f);
@@ -170,9 +174,15 @@ public class SilentAuraClient implements ClientModInitializer {
         groundedReadyTicks++;
         if (!player.onGround()) {
             if (isCriticalPhase(player)) {
-                return true; // в падении (прыжок или мини-прыжок): бьём сразу, это крит
+                return true; // в падении (прыжок, мини-прыжок или подброс от удара по мне): бьём сразу, это крит
             }
-            return groundedReadyTicks > MAX_CRIT_WAIT_AIR; // взлёт: ждём пик, но не дольше лимита
+            // Прогноз по физике: сколько тиков до фазы падения. Ждём, только если это выгоднее, чем бить без крита
+            // (крит +50% урона окупает ожидание примерно до 6 тиков при кулдауне ~12 тиков).
+            int ticksToCrit = ticksUntilCritPhase(player);
+            if (ticksToCrit <= MAX_CRIT_PREDICT_TICKS) {
+                return groundedReadyTicks > MAX_CRIT_WAIT_AIR;
+            }
+            return true; // слишком высоко/далеко до падения: не теряем темп
         }
         boolean hasHeadroom = client.level != null
                 && client.level.noCollision(player, player.getBoundingBox().move(0.0, 0.5, 0.0));
@@ -182,7 +192,38 @@ public class SilentAuraClient implements ClientModInitializer {
         return true; // на земле без прыжка крита не будет: не задерживаем удар
     }
 
-    private static final int MAX_CRIT_WAIT_AIR = 8;
+    /** Через сколько тиков игрок войдёт в фазу крита (падение с нужной скоростью и fallDistance). Та же физика, что в ваниле. */
+    private static int ticksUntilCritPhase(LocalPlayer player) {
+        double vy = player.getDeltaMovement().y;
+        double fall = player.fallDistance;
+        double fallThr = PingTracker.getCritFallThreshold();
+        double vyThr = PingTracker.getCritVerticalVelocityThreshold();
+        for (int n = 0; n < 24; n++) {
+            if (vy < vyThr && fall > fallThr) {
+                return n;
+            }
+            vy = (vy - 0.08) * 0.98;
+            if (vy < 0.0) {
+                fall -= vy;
+            }
+        }
+        return 99;
+    }
+
+    private static int lastHurtTime = 0;
+
+    /** Лог ударов по мне: нужен, чтобы видеть, что именно сбрасывает крит (подброс, спринт, земля). */
+    public static void trackHurt(LocalPlayer player) {
+        int hurt = player.hurtTime;
+        if (hurt > lastHurtTime) {
+            SALog.event("HURT", "hurtTime=%d ground=%b sprint=%b fall=%.3f vy=%.4f", hurt, player.onGround(),
+                    player.isSprinting(), player.fallDistance, player.getDeltaMovement().y);
+        }
+        lastHurtTime = hurt;
+    }
+
+    private static final int MAX_CRIT_WAIT_AIR = 10;
+    private static final int MAX_CRIT_PREDICT_TICKS = 7;
     private static final int MAX_CRIT_WAIT_GROUND = 4;
 
     private static boolean checkHumanDelay() {
@@ -224,9 +265,9 @@ public class SilentAuraClient implements ClientModInitializer {
                 Mth.clamp(eye.x, box.minX, box.maxX),
                 Mth.clamp(eye.y, box.minY, box.maxY),
                 Mth.clamp(eye.z, box.minZ, box.maxZ));
-        SALog.event("ATTACK", "target=%s reach=%.4f cd=%.3f sprint=%b ground=%b fall=%.3f vy=%.4f ping=%dms jitter=%.1f srvRot=(%.4f, %.4f) crit=%b",
+        SALog.event("ATTACK", "target=%s reach=%.4f cd=%.3f sprint=%b ground=%b fall=%.3f vy=%.4f hurt=%d ping=%dms jitter=%.1f srvRot=(%.4f, %.4f) crit=%b",
                 target.getName().getString(), eye.distanceTo(closest), player.getAttackStrengthScale(0.5f),
-                player.isSprinting(), player.onGround(), player.fallDistance, player.getDeltaMovement().y,
+                player.isSprinting(), player.onGround(), player.fallDistance, player.getDeltaMovement().y, player.hurtTime,
                 PingTracker.getRawPingMs(), PingTracker.getJitterMs(),
                 RotationManager.getServerYRot(), RotationManager.getServerXRot(),
                 isCriticalPhase(player));
