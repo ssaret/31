@@ -72,7 +72,7 @@ public class RotationManager {
     /** Плавный переход между зонами (без рывков головы): ~30% дистанции за тик. */
     private static void smoothZone() {
         double goal = Mth.clamp(ZONE_Y[zone] + zoneJitter, 0.35, 0.95);
-        zoneYSmooth += (goal - zoneYSmooth) * 0.55;
+        zoneYSmooth += (goal - zoneYSmooth) * (rotationMode == 2 ? 0.30 : 0.55);
     }
 
     private static void advanceZone() {
@@ -119,6 +119,25 @@ public class RotationManager {
 
     // Анти-бан «отвод»: короткое отклонение прицела в сторону и мгновенный возврат (только между ударами)
     public static boolean fakeDeviation = true;
+    /** Режим ротации: 1 = магнит с резким отводом, 2 = плавная с мягким отводом влево/вправо. Переключается на J. */
+    public static int rotationMode = 1;
+
+    public static void setRotationMode(int mode) {
+        rotationMode = mode;
+        fakeTicksLeft = 0;
+        fakeRecover = 0;
+        fakePostponed = 0;
+        fakeNextIn = mode == 2 ? 8 + ThreadLocalRandom.current().nextInt(5) : 10 + ThreadLocalRandom.current().nextInt(9);
+        flickBurstTicks = 0;
+    }
+
+    /** Огибающая отвода: в режиме 2 отвод набирается и спадает плавно (0.5, 1.0, 0.5). */
+    private static float fakeScale() {
+        if (rotationMode != 2) {
+            return 1.0f;
+        }
+        return fakeTicksLeft == 2 ? 1.0f : 0.5f;
+    }
     /** Вид своей модели: 0 = silent (ваниль, ничего не видно), 1 = голова на цель, 2 = тело и голова на цель. */
     public static int renderMode = 2;
     private static int fakeTicksLeft = 0;
@@ -380,8 +399,9 @@ public class RotationManager {
                 -maxHeadOffsetDeg, maxHeadOffsetDeg);
         float clampedPitch = Mth.clamp(targetAngles[1], refPitch - maxHeadOffsetDeg, refPitch + maxHeadOffsetDeg);
         if (fakeTicksLeft > 0) {
-            clampedYaw += fakeYaw;
-            clampedPitch += fakePitch;
+            float fs = fakeScale();
+            clampedYaw += fakeYaw * fs;
+            clampedPitch += fakePitch * fs;
         }
         clampedPitch = Mth.clamp(clampedPitch, -90.0f, 90.0f);
 
@@ -441,7 +461,7 @@ public class RotationManager {
 
     /** Идёт ли отвод прицела (или тик возврата после него): в это время триггер-бот не бьёт. */
     public static boolean isFakeBlockingAttack() {
-        return fakeDeviation && (fakeTicksLeft > 0 || fakeRecover > 0);
+        return fakeDeviation && rotationMode == 1 && (fakeTicksLeft > 0 || fakeRecover > 0);
     }
 
     /**
@@ -470,12 +490,16 @@ public class RotationManager {
         if (fakeNextIn > 0) {
             return;
         }
-        if (client.player.getAttackStrengthScale(0.5f) >= 0.9f && fakePostponed < 3) {
+        if (rotationMode == 1 && client.player.getAttackStrengthScale(0.5f) >= 0.9f && fakePostponed < 3) {
             fakePostponed++;
             return;
         }
         fakePostponed = 0;
         ThreadLocalRandom r = ThreadLocalRandom.current();
+        if (rotationMode == 2) {
+            fireSoftFake(r);
+            return;
+        }
         fakeTicksLeft = 2;
         fakeNextIn = 10 + r.nextInt(9); // следующий отвод через 10..18 тиков от старта этого
         float mag = 9.0f + r.nextFloat() * 5.0f; // резкий отвод 9-14 градусов
@@ -488,6 +512,21 @@ public class RotationManager {
             default -> fakeYaw = mag;   // вправо
         }
         SALog.event("FAKE", "deviation yaw=%.1f pitch=%.1f ticks=%d next=%d", fakeYaw, fakePitch, fakeTicksLeft, fakeNextIn);
+    }
+
+    /** Режим 2: мягкий отвод 3-6 градусов на 3 тика, чаще всего влево/вправо, изредка по диагонали. */
+    private static void fireSoftFake(ThreadLocalRandom r) {
+        fakeTicksLeft = 3;
+        fakeNextIn = 8 + r.nextInt(5); // 8..12 тиков
+        float mag = 3.0f + r.nextFloat() * 3.0f;
+        float side = r.nextBoolean() ? 1.0f : -1.0f;
+        fakeYaw = side * mag;
+        fakePitch = 0.0f;
+        if (r.nextInt(100) < 20) { // редкая диагональ: влево/вправо + вверх/вниз
+            float v = r.nextBoolean() ? 1.0f : -1.0f;
+            fakePitch = v * mag * (0.6f + r.nextFloat() * 0.3f);
+        }
+        SALog.event("FAKE", "soft deviation yaw=%.1f pitch=%.1f ticks=%d next=%d", fakeYaw, fakePitch, fakeTicksLeft, fakeNextIn);
     }
 
     private static boolean isValidTarget(Minecraft client, Player target, Vec3 eyePos, float yaw, float pitch, float range) {
@@ -857,6 +896,12 @@ public class RotationManager {
         } else {
             dynamicFactor = 0.36f + rng.nextFloat() * 0.08f;
             maxCounts = degToCounts(returnMaxDegPerTick, gcd);
+        }
+
+        if (rotationMode == 2 && trackingTarget) {
+            // плавная ротация: догоняем цель экспонентой без рывков, но не отрываясь от неё
+            dynamicFactor = 0.50f + rng.nextFloat() * 0.10f;
+            maxCounts = degToCounts(38.0f, gcd);
         }
 
         float stepYaw = rawDeltaYaw * dynamicFactor;

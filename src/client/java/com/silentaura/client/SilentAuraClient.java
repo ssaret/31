@@ -29,6 +29,7 @@ public class SilentAuraClient implements ClientModInitializer {
     // true = как ручной W-tap: на время сброса отпускается вперёд (без лишних пакетов), false = только setSprinting(false)
     public static boolean sprintResetLegit = false;
     private static KeyMapping toggleKey;
+    private static KeyMapping rotationKey;
 
     private static int groundedReadyTicks = 0;
     private static int humanDelayTicks = -1;
@@ -50,8 +51,12 @@ public class SilentAuraClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_R,
                 KeyMapping.Category.MISC
         ));
-
-
+        rotationKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.silent-aura.rotation",
+                InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_J,
+                KeyMapping.Category.MISC
+        ));
 
         ClientTickEvents.END_CLIENT_TICK.register(this::onEndTick);
     }
@@ -71,6 +76,18 @@ public class SilentAuraClient implements ClientModInitializer {
     }
 
     private void onEndTick(Minecraft client) {
+        while (rotationKey.consumeClick()) {
+            int from = RotationManager.rotationMode;
+            int to = from == 1 ? 2 : 1;
+            RotationManager.setRotationMode(to);
+            SALog.event("ROTMODE", "switched %d -> %d", from, to);
+            if (client.player != null) {
+                client.player.displayClientMessage(
+                        Component.literal(String.format(Locale.ROOT, "§bSilentAura: ротация переключена с %d на %d", from, to)),
+                        true
+                );
+            }
+        }
         while (toggleKey.consumeClick()) {
             RotationManager.enabled = !RotationManager.enabled;
             SALog.sessionInfo(client, RotationManager.enabled ? "toggle-on" : "toggle-off");
