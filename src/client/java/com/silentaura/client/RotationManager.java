@@ -17,7 +17,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 public class RotationManager {
     public static boolean enabled = false;
-    public static boolean moveFix = true;
+    public static final boolean moveFix = false; // move fix убран: античит его детектит
     public static boolean strictMovementQuantization = true;
 
     // Базовая дистанция удара (адаптируется через PingTracker в пределах 2.80 - 2.95 блока)
@@ -72,10 +72,26 @@ public class RotationManager {
     /** Плавный переход между зонами (без рывков головы): ~30% дистанции за тик. */
     private static void smoothZone() {
         double goal = Mth.clamp(ZONE_Y[zone] + zoneJitter, 0.35, 0.95);
-        zoneYSmooth += (goal - zoneYSmooth) * (rotationMode == 2 ? 0.30 : 0.55);
+        zoneYSmooth += (goal - zoneYSmooth) * (rotationMode == 2 ? 0.16 : 0.30);
     }
 
-    private static void advanceZone() {
+    /** Покой: я стою или цель стоит. Тогда точка прицела не меняется. */
+    private static boolean aimFrozen(Minecraft client) {
+        if (client.player == null || currentTarget == null) {
+            return false;
+        }
+        Vec3 me = client.player.getDeltaMovement();
+        double mySpeedSq = me.x * me.x + me.z * me.z;
+        double dx = currentTarget.getX() - currentTarget.xo;
+        double dz = currentTarget.getZ() - currentTarget.zo;
+        double targetSpeedSq = dx * dx + dz * dz;
+        return mySpeedSq < 0.0009 || targetSpeedSq < 0.0009;
+    }
+
+    private static void advanceZone(Minecraft client) {
+        if (aimFrozen(client)) {
+            return; // не в движении: голова остаётся на одной точке
+        }
         if (zoneTicksLeft > 0) {
             zoneTicksLeft--;
             return;
@@ -87,8 +103,9 @@ public class RotationManager {
             case 1 -> zone = r < 60 ? 2 : 0;
             default -> zone = r < 55 ? 0 : 1;
         }
-        zoneTicksLeft = rng.nextInt(100) < 70 ? 1 : 2; // держим 2 (иногда 3) тика, счётчик считает остаток
-        zoneJitter = (rng.nextDouble() - 0.5) * 0.06;
+        // реже меняем точку: режим 1 держит 6-10 тиков, режим 2 ещё дольше
+        zoneTicksLeft = rotationMode == 2 ? 9 + rng.nextInt(7) : 5 + rng.nextInt(5);
+        zoneJitter = (rng.nextDouble() - 0.5) * 0.04;
         SALog.event("ZONE", "aim zone=%s hold=%d", zone == 0 ? "head" : zone == 1 ? "shoulder" : "torso", zoneTicksLeft + 1);
     }
 
@@ -346,7 +363,7 @@ public class RotationManager {
             smoothZone();
         }
         if (zoneCycling && client.player.getAttackStrengthScale(0.5f) < 0.9f) {
-            advanceZone();
+            advanceZone(client);
         }
         updateFake(client);
         updateBodyYaw(eyePos);
@@ -387,7 +404,7 @@ public class RotationManager {
         }
 
         float effectiveTargetYaw = targetAngles[0];
-        if (flickBurstTicks > 1 && Math.abs(flickOvershootYaw) > 0.01f) {
+        if (rotationMode == 1 && flickBurstTicks > 1 && Math.abs(flickOvershootYaw) > 0.01f) {
             effectiveTargetYaw = Mth.wrapDegrees(effectiveTargetYaw + flickOvershootYaw);
         }
 
@@ -900,8 +917,8 @@ public class RotationManager {
 
         if (rotationMode == 2 && trackingTarget) {
             // плавная ротация: догоняем цель экспонентой без рывков, но не отрываясь от неё
-            dynamicFactor = 0.50f + rng.nextFloat() * 0.10f;
-            maxCounts = degToCounts(38.0f, gcd);
+            dynamicFactor = 0.36f + rng.nextFloat() * 0.06f;
+            maxCounts = degToCounts(26.0f, gcd);
         }
 
         float stepYaw = rawDeltaYaw * dynamicFactor;
@@ -909,6 +926,12 @@ public class RotationManager {
 
         long yawCounts = Math.round(stepYaw / gcd);
         long pitchCounts = Math.round(stepPitch / gcd);
+
+        if (rotationMode == 2 && trackingTarget) {
+            // сглаживание: шаг плавно перетекает из предыдущего, без перепадов скорости
+            yawCounts = Math.round(yawCounts * 0.65 + lastYawCounts * 0.35);
+            pitchCounts = Math.round(pitchCounts * 0.65 + lastPitchCounts * 0.35);
+        }
 
         // Ограничение ускорения: скорость поворота не меняется резче, чем на maxAccelDegPerTick за тик
         if (false && trackingTarget) {

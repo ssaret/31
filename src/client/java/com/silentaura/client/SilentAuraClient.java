@@ -183,7 +183,8 @@ public class SilentAuraClient implements ClientModInitializer {
             return false;
         }
 
-        if (!prioritizeCrits || isCritImpossible(player)) {
+        if (!prioritizeCrits || isCritImpossible(player) || player.isSprinting()) {
+            // в спринте крита нет, а спринт мы не сбрасываем: просто бьём без ожидания
             return checkHumanDelay();
         }
 
@@ -267,9 +268,6 @@ public class SilentAuraClient implements ClientModInitializer {
             return;
         }
 
-        if (isCriticalPhase(player) && player.isSprinting()) {
-            player.setSprinting(false); // в 1.9+ крит невозможен в спринте
-        }
         logAttack(client, player, target);
         client.gameMode.attack(player, target);
         player.swing(InteractionHand.MAIN_HAND);
@@ -287,7 +285,7 @@ public class SilentAuraClient implements ClientModInitializer {
                 player.isSprinting(), player.onGround(), player.fallDistance, player.getDeltaMovement().y, player.hurtTime,
                 PingTracker.getRawPingMs(), PingTracker.getJitterMs(),
                 RotationManager.getServerYRot(), RotationManager.getServerXRot(),
-                isCriticalPhase(player));
+                isCriticalPhase(player) && !player.isSprinting());
     }
 
     private static boolean isCriticalPhase(LocalPlayer player) {
